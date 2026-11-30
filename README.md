@@ -640,14 +640,11 @@ For contributors running the **full backend stack** with PostgreSQL and Redis, u
 cp .env.docker.example .env
 # Edit .env and set JWT_SECRET at minimum
 
-# Standard full stack startup:
+# Standard full stack startup (API + PostgreSQL + Redis):
 docker compose up --build
-
-# Or explicitly specifying the full profile (starts the identical stack):
-docker compose --profile full up --build
 ```
 
-Both commands start the unprofiled core stack:
+This starts the core stack:
 
 ```text
 API + PostgreSQL + Redis
@@ -683,6 +680,26 @@ DATABASE_URL=postgresql://user:pass@host.docker.internal:5432/my_db docker compo
 > docker compose up -d redis
 > DATABASE_URL=postgresql://user:pass@host.docker.internal:5432/my_db docker compose up --no-deps api
 > ```
+
+#### Overriding `REDIS_URL` (External Redis)
+
+By default the API container connects to the bundled `redis` service via:
+
+```text
+REDIS_URL=redis://redis:6379
+```
+
+`docker-compose.yml` uses the same environment-variable convention as
+`DATABASE_URL` (`${REDIS_URL:-redis://redis:6379}`), so you can point the full
+API at a managed or external Redis instead:
+
+```bash
+REDIS_URL=rediss://user:pass@redis.example.com:6379 docker compose up --build
+```
+
+The override must be reachable from inside the container. The bundled `redis`
+service still starts because of `depends_on: redis`; to run the API without it,
+use `docker compose up --no-deps api` with PostgreSQL already running.
 
 #### Docker entrypoint modes
 
@@ -1532,9 +1549,17 @@ npm run test:hackathon
 npm run test:load
 ```
 
+`npm run test:integration` needs a reachable PostgreSQL database
+(`DATABASE_URL`) and, for the Redis-backed suites, a reachable Redis
+(`REDIS_URL`). The `test-integration` CI job provides both as service
+containers (`postgres:16` and `redis:7-alpine`), applies
+`prisma migrate deploy` before running any suite, and exports
+`REDIS_URL=redis://localhost:6379` so the Redis suites execute instead of
+being skipped.
+
 ### Redis Socket.IO adapter integration test
 
-src/tests/redis-adapter.spec.ts proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is skipped automatically when REDIS_URL is not set, so it never blocks the default unit test run.
+src/tests/redis-adapter.spec.ts proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is skipped automatically when REDIS_URL is not set, so it never blocks the default unit test run. The `test-integration` CI job sets `REDIS_URL`, so this suite (and `rate-limit-redis-store.integration.spec.ts`) run there instead of being skipped.
 
 ### Distributed idempotency lock tests (Issue #493)
 
@@ -1551,7 +1576,7 @@ docker compose up -d postgres redis
 npm run test:integration
 ```
 
-To run it locally:
+To run the Redis adapter suite locally:
 
 ```bash
 docker compose up -d redis
@@ -1565,7 +1590,7 @@ Coverage thresholds are enforced in `jest.config.ts`. The current floors are:
 - Lines: 35%
 - Statements: 35%
 
-CI runs `npm run test:unit:coverage` (unit tests with coverage upload) and `npm run test:integration` (integration tests against PostgreSQL and Redis service containers) as separate parallel jobs.
+CI runs `npm run test:unit:coverage` (unit tests with coverage upload) and `npm run test:integration` (integration tests against PostgreSQL 16 and Redis 7 service containers, with migrations applied first) as separate parallel jobs.
 
 ### Load test harness
 
