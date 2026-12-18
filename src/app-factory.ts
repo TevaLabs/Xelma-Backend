@@ -202,6 +202,9 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
   // this stack.
   app.use(compression());
 
+  // Assign a request ID before parsers can reject a request.
+  app.use(requestIdMiddleware);
+
   const jsonLimit = process.env.JSON_BODY_LIMIT || '16kb';
   const chatLimit = process.env.CHAT_BODY_LIMIT || jsonLimit;
   const predictionsLimit = process.env.PREDICTIONS_BODY_LIMIT || jsonLimit;
@@ -224,8 +227,6 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
     }),
   );
 
-  // Correlation ID first, so everything downstream can log it.
-  app.use(requestIdMiddleware);
   app.use(metricsMiddleware);
   // Both modes log the same shape (method, path, status, durationMs,
   // requestId) on response finish — see src/middleware/httpLogger.middleware.ts
@@ -397,9 +398,7 @@ export function createApp(options: CreateAppOptions = {}): Application {
   }
 
   if (includeErrorHandlers) {
-    // Both apps share a single 404 handler so unmatched routes return an
-    // identical response shape regardless of entrypoint (#637). Each mode
-    // still keeps its own error handler for errors forwarded via next(err).
+    // Both modes use the shared error envelope. Hackathon keeps its legacy labels.
     app.use(notFoundHandler);
     if (mode === 'full') {
       app.use(fullErrorHandler);

@@ -21,14 +21,16 @@ describe('notFoundHandler', () => {
     expect(res.headers['content-type']).toMatch(/application\/json/);
   });
 
-  it('preserves the path segment, not the originalUrl', async () => {
+  it('preserves the mount prefix and query string', async () => {
     const app = express();
-    app.use(notFoundHandler);
+    const router = express.Router();
+    router.use(notFoundHandler);
+    app.use('/nested', router);
 
-    const res = await request(app).get('/foo?q=bar');
+    const res = await request(app).get('/nested/foo?q=bar');
 
     expect(res.status).toBe(404);
-    expect(res.body.path).toBe('/foo');
+    expect(res.body.path).toBe('/nested/foo?q=bar');
   });
 
   it('includes requestId when set upstream on the request', async () => {

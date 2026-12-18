@@ -22,8 +22,8 @@ describe('404 response parity across entrypoints', () => {
   });
 
   it('returns the same response keys for an unknown route on both apps', async () => {
-    const fullRes = await request(fullApp).get('/api/this-route-does-not-exist');
-    const hackathonRes = await request(hackathonApp).get('/api/this-route-does-not-exist');
+    const fullRes = await request(fullApp).get('/api/nested/this-route-does-not-exist?page=2');
+    const hackathonRes = await request(hackathonApp).get('/api/nested/this-route-does-not-exist?page=2');
 
     expect(fullRes.status).toBe(404);
     expect(hackathonRes.status).toBe(404);
@@ -33,6 +33,7 @@ describe('404 response parity across entrypoints', () => {
     );
     expect(fullRes.body.error).toBe(hackathonRes.body.error);
     expect(fullRes.body.code).toBe(hackathonRes.body.code);
-    expect(fullRes.body.path).toBe(hackathonRes.body.path);
+    expect(fullRes.body.path).toBe('/api/nested/this-route-does-not-exist?page=2');
+    expect(hackathonRes.body.path).toBe(fullRes.body.path);
   });
 });

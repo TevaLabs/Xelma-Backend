@@ -1,7 +1,49 @@
 import { describe, it, expect, beforeAll } from "@jest/globals";
 import request from "supertest";
 import express from "express";
-import { ErrorResponse } from "../middleware/errorHandler.middleware";
+import { createApp } from "../app-factory";
+import { errorHandler } from "../middleware/errorHandler.middleware";
+import { errorHandler as hackathonErrorHandler } from "../middleware/errorHandler";
+import { AppError } from "../utils/errors";
+
+describe.each(["full", "hackathon"] as const)("%s error middleware", (mode) => {
+  it("returns the standard envelope for an AppError", async () => {
+    const app = createApp({ mode, includeErrorHandlers: false });
+    app.get("/api/force-error", () => {
+      throw new AppError("Test conflict", 409, "CONFLICT");
+    });
+    app.use(mode === "full" ? errorHandler : hackathonErrorHandler);
+
+    const path = "/api/force-error?source=test";
+    const res = await request(app).get(path);
+
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({
+      error: expect.any(String),
+      message: "Test conflict",
+      code: "CONFLICT",
+      path,
+      requestId: res.headers["x-request-id"],
+      timestamp: expect.any(String),
+    });
+    expect(res.body.requestId).toEqual(expect.any(String));
+  });
+
+  it("correlates errors thrown before route dispatch", async () => {
+    const app = createApp({ mode });
+    const res = await request(app).post("/api/malformed")
+      .set("Content-Type", "application/json")
+      .set("X-Request-ID", "parse-error")
+      .send("{");
+
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({
+      code: "VALIDATION_ERROR",
+      path: "/api/malformed",
+      requestId: "parse-error",
+    });
+  });
+});
 
 /**
  * Test suite to ensure all API routes return consistent error response format.

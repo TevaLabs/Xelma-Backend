@@ -157,12 +157,14 @@ async function checkOracle(): Promise<{
  * Shared deep readiness handler used by both GET / (legacy /health mount) and
  * GET /ready (/health/ready). Evaluates database, Redis, Soroban, and Oracle.
  */
-async function handleReadinessCheck(_req: Request, res: Response): Promise<void> {
+async function handleReadinessCheck(res: Response, enforceReadiness: boolean): Promise<void> {
   setNoStore(res);
   const startTime = Date.now();
 
   const [database, redis, soroban, oracle] = await Promise.all([
-    checkDatabase(),
+    enforceReadiness && !isDatabaseConfigured()
+      ? Promise.resolve({ status: 'bypassed', durationMs: 0 })
+      : checkDatabase(),
     checkRedis(),
     checkSoroban(),
     checkOracle(),
@@ -190,7 +192,7 @@ async function handleReadinessCheck(_req: Request, res: Response): Promise<void>
     uptime: process.uptime(),
     durationMs: Date.now() - startTime,
     services,
-  });
+  }, undefined, enforceReadiness && overallStatus === 'unhealthy' ? 503 : 200);
 }
 
 /**
@@ -212,13 +214,13 @@ router.get('/live', (_req: Request, res: Response) => {
  * Kubernetes Readiness Probe: GET /ready (mounted at /health/ready in full mode, /api/ready in hackathon mode).
  * Performs deep dependency checks across PostgreSQL, Redis, Soroban RPC, and Oracle.
  */
-router.get('/ready', asyncHandler(handleReadinessCheck));
+router.get('/ready', asyncHandler((_req, res) => handleReadinessCheck(res, true)));
 
 /**
- * Kubernetes Readiness / Health Probe: GET / (mounted at /health in full mode)
+ * Legacy health report: GET / (mounted at /health in full mode). Always HTTP 200.
  *
  * READINESS VS LIVENESS PROBE GUIDELINES:
- * - Readiness Probe: Point Kubernetes readinessProbe to /health/ready (or /health, /metrics/readiness).
+ * - Readiness Probe: Point Kubernetes readinessProbe to /health/ready.
  *   Performs deep health checks across database (PostgreSQL), cache (Redis),
  *   smart contract RPC (Soroban), and oracle feeds. If critical dependencies
  *   fail, Kubernetes stops routing user traffic to this pod without killing it.
@@ -229,7 +231,7 @@ router.get('/ready', asyncHandler(handleReadinessCheck));
  *
  * See docs/runtime-modes.md for Kubernetes YAML manifest examples.
  */
-router.get('/', asyncHandler(handleReadinessCheck));
+router.get('/', asyncHandler((_req, res) => handleReadinessCheck(res, false)));
 
 function isDatabaseConfigured(): boolean {
   // The DB is a configured dependency when the app runs in postgres mode
@@ -452,7 +454,9 @@ router.get('/health', asyncHandler(async (_req: Request, res: Response) => {
  *       - health
  *     responses:
  *       200:
- *         description: Readiness check completed
+ *         description: Ready to serve traffic
+ *       503:
+ *         description: PostgreSQL is unavailable
  *
  * /api/health:
  *   get:

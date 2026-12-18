@@ -25,10 +25,11 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY prisma ./prisma
 COPY scripts ./scripts
-# Copy prisma CLI binaries from deps to run prisma generate without pulling devDependencies
-COPY --from=deps /app/node_modules/prisma ./node_modules/prisma
-COPY --from=deps /app/node_modules/.bin/prisma ./node_modules/.bin/prisma
-RUN npx prisma generate
+# Reuse the generated client and Prisma CLI with its migration engine.
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=build /app/node_modules/prisma ./node_modules/prisma
+COPY --from=build /app/node_modules/.bin/prisma ./node_modules/.bin/prisma
 
 COPY --from=build /app/dist ./dist
 COPY docker/entrypoint.sh /entrypoint.sh
@@ -36,13 +37,10 @@ RUN chmod +x /entrypoint.sh
 
 EXPOSE 3000
 
-# Health probe path. The full app (dist/index.js) serves a detailed health
-# check at GET /health; the hackathon app (dist/server.js) serves a
-# lightweight check at GET /api/health. Override HEALTHCHECK_PATH at
-# runtime when switching modes (the entrypoint also sets this automatically
-# when API_MODE=hackathon).
-ENV HEALTHCHECK_PATH=/health
+# Docker liveness checks run independently of the entrypoint environment.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:${PORT:-3000}${HEALTHCHECK_PATH} || exit 1
+  CMD if [ "$API_MODE" = "hackathon" ]; then default_port=3001; default_path=/api/live; \
+      else default_port=3000; default_path=/health/live; fi; \
+      wget -qO- "http://127.0.0.1:${PORT:-$default_port}${HEALTHCHECK_PATH:-$default_path}" || exit 1
 
 ENTRYPOINT ["/entrypoint.sh"]

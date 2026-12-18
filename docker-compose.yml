@@ -36,7 +36,8 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       PORT: 3000
       DATABASE_URL: ${DATABASE_URL:-postgresql://xelma:xelma@postgres:5432/xelma}
@@ -51,8 +52,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      # Full mode (default) — health route lives at GET /health (root, outside /api).
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${PORT:-3000}/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT:-3000}/health/ready || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -71,12 +71,10 @@ services:
     environment:
       PORT: 3001
       API_MODE: hackathon
-      # Hackathon health route lives at GET /api/health.
-      # The entrypoint also sets HEALTHCHECK_PATH automatically when
-      # API_MODE=hackathon, but we set it here for the compose-level probe.
-      HEALTHCHECK_PATH: /api/health
+      DATA_MODE: mock
+      RUN_MIGRATIONS: "false"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/live || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
