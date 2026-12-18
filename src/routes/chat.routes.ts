@@ -5,9 +5,28 @@ import { chatMessageRateLimiter } from '../middleware/rateLimiter.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { sendMessageSchema } from '../schemas/chat.schema';
 import { unifiedPaginationSchema } from '../schemas/pagination.schema';
-import { ValidationError } from '../utils/errors';
+import { ValidationError, ChatWriteDisabledError } from '../utils/errors';
+import config from '../config';
 
 const router = Router();
+
+/**
+ * ENABLE_CHAT_WRITE is the operator kill switch for public chat writes.
+ * When it is off, POST /api/chat/send fails fast with 503 CHAT_WRITE_DISABLED
+ * before auth, rate limiting or validation run. GET /api/chat/history is not
+ * affected, so existing messages remain readable during an incident.
+ */
+const requireChatWriteEnabled = (
+  _req: Request,
+  _res: Response,
+  next: NextFunction,
+): void => {
+  if (!config.app.enableChatWrite) {
+    next(new ChatWriteDisabledError());
+    return;
+  }
+  next();
+};
 
 /**
  * @openapi
@@ -17,6 +36,7 @@ const router = Router();
  *     summary: Send a chat message
  *     description: |
  *       Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.
+ *       When the operator kill switch `ENABLE_CHAT_WRITE=false` is set, all writes fail fast with **503** and code `CHAT_WRITE_DISABLED`; reads (`GET /api/chat/history`) stay available.
  *     security:
  *       - bearerAuth: []
  *     requestBody:
@@ -38,8 +58,10 @@ const router = Router();
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/RateLimitResponse'
+ *       503:
+ *         description: Chat writes are disabled by the operator (ENABLE_CHAT_WRITE=false)
  */
-router.post('/send', authenticateUser, chatMessageRateLimiter, validate(sendMessageSchema), (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+router.post('/send', requireChatWriteEnabled, authenticateUser, chatMessageRateLimiter, validate(sendMessageSchema), (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { content } = req.body;
     const { userId, walletAddress } = req.user;

@@ -44,7 +44,7 @@ Every surface that exists in only one app is a flag on `AppFeatures` in
 | `deprecationHeaders` | `Deprecation` / `Sunset` / `Link` headers on unversioned `/api/*` | on | off |
 | `globalApiRateLimit` | applies the read/write limiters to all of `/api` | off | on |
 | `platformStats` | `GET /api/stats` | off | on |
-| `multiplayerSocial` | `/api/chat`, `/api/notifications` (also gated by `ENABLE_MULTIPLAYER_SOCIAL`) | on | on |
+| `multiplayerSocial` | `/api/chat`, `/api/notifications` (also gated by `ENABLE_MULTIPLAYER_SOCIAL`; chat writes additionally return 503 `CHAT_WRITE_DISABLED` when `ENABLE_CHAT_WRITE=false`) | on | on |
 | `legacyPriceEndpoint` | `GET /api/price` (single-asset XLM) | on | off |
 | `rootBanner` | `GET /` welcome banner | on | off |
 | `apiDocs` | Swagger UI and `/api-docs.json` | on | on |

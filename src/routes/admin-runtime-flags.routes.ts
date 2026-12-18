@@ -32,6 +32,7 @@ router.get("/", requireAdmin, (_req: Request, res: Response) => {
       roundsMockMode: config.app.roundsMockMode,
       enableSimulation: config.app.enableSimulation,
       enableMultiplayerSocial: config.app.enableMultiplayerSocial,
+      enableChatWrite: config.app.enableChatWrite,
       socketDemoMode: config.app.socketDemoMode,
       safetyProfile: config.app.safetyProfile,
       autoResolveEnabled: config.scheduler.autoResolveEnabled,

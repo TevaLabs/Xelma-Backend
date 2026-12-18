@@ -28,6 +28,7 @@ behavior, or choosing the right flags for a deployment profile.
 | `ROUNDS_MOCK_MODE` | `config.app.roundsMockMode` | `true`, `false` | `false` | `src/config/index.ts` |
 | `API_ONLY` | `process.env.API_ONLY` | `true`, `false` | `false` | `src/index.ts` |
 | `SOROBAN_FAIL_CLOSED` | `config.soroban.failClosed` | `true`, `false` | `false` | `src/config/index.ts` |
+| `ENABLE_CHAT_WRITE` | `config.app.enableChatWrite` | `true`, `false` | `true` | `src/config/index.ts` |
 
 ### DATA_STORE auto-derivation
 
@@ -147,8 +148,46 @@ and returns mock data immediately.
 
 **Implementation:** `src/services/round.service.ts` (`getRoundsForApi`); checked in both
 `src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
-routers is mounted is decided by the app mode — see
+routers is mounted is decided by the app mode - see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### ENABLE_CHAT_WRITE
+
+Operator kill switch for **public chat writes**. Use it to stop spam waves or
+abuse during an incident without redeploying routes or losing chat history.
+
+| `ENABLE_CHAT_WRITE` | Behavior |
+|---|---|
+| `true` (default) | `POST /api/chat/send` works as documented (auth, validation, rate limit, message creation). |
+| `false` | `POST /api/chat/send` fails fast with **503** and error code `CHAT_WRITE_DISABLED` before auth, rate limiting or validation run. `GET /api/chat/history` (cursor and offset modes) keeps returning messages normally. |
+
+**Affected endpoints:** `POST /api/chat/send` (blocked when off);
+`GET /api/chat/history` (unaffected). The route gate is only reached when the
+chat surface is mounted at all - see `multiplayerSocial` /
+`ENABLE_MULTIPLAYER_SOCIAL` in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+**Error shape (`full` app):**
+
+```json
+{
+  "error": "Chat writes are currently disabled by the operator (ENABLE_CHAT_WRITE=false). Chat history remains readable.",
+  "message": "Chat writes are currently disabled by the operator (ENABLE_CHAT_WRITE=false). Chat history remains readable.",
+  "code": "CHAT_WRITE_DISABLED",
+  "path": "/api/chat/send",
+  "requestId": "...",
+  "timestamp": "..."
+}
+```
+
+**Implementation:** `src/routes/chat.routes.ts` (`requireChatWriteEnabled`
+middleware, first in the `POST /send` chain), `src/config/index.ts`
+(`enableChatWrite`), `src/utils/errors.ts` (`ChatWriteDisabledError` and the
+`CHAT_WRITE_DISABLED` catalog entry). The flag is also visible to admins in
+`GET /api/admin/runtime-flags` and documented in `.env.example`.
+
+**Tests:** `src/tests/chat-write-flag.spec.ts` covers disabled (503 +
+`CHAT_WRITE_DISABLED`, no write attempted, reads still 200) and enabled
+(default and explicit `true` → 201).
 
 ---
 
@@ -285,6 +324,7 @@ for your current workflow.
 | `BET_STUB_MODE` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `src/config/index.ts`, `src/services/round.service.ts` |
 | `SOROBAN_FAIL_CLOSED` | `src/config/index.ts`, `src/services/soroban.service.ts` |
+| `ENABLE_CHAT_WRITE` | `src/config/index.ts`, `src/routes/chat.routes.ts` |
 | Mock data | `src/data/mockData.ts` |
 
 ---
