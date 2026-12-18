@@ -4,6 +4,7 @@ import { authenticateUser, AuthenticatedRequest } from "../middleware/auth.middl
 import { asyncHandler } from "../middleware/errorHandler.middleware";
 import {
   joinTournamentParamsSchema,
+  tournamentCreateSchema,
   tournamentListQuerySchema,
   TournamentListQuery,
 } from "../schemas/tournament.schema";
@@ -133,6 +134,7 @@ router.get(
 router.post(
   "/",
   authenticateUser,
+  validate(tournamentCreateSchema, "body"),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const created = await tournamentService.createTournament(req.body);
     return sendSuccess(res, created);
