@@ -13,6 +13,7 @@ export enum ErrorCode {
   CONFLICT = "CONFLICT",
   BUSINESS_RULE_VIOLATION = "BUSINESS_RULE_VIOLATION",
   EXTERNAL_SERVICE_ERROR = "EXTERNAL_SERVICE_ERROR",
+  CHAT_WRITE_DISABLED = "CHAT_WRITE_DISABLED",
   CONFIGURATION_ERROR = "CONFIGURATION_ERROR",
   INTERNAL_SERVER_ERROR = "INTERNAL_SERVER_ERROR",
 
@@ -149,7 +150,20 @@ export class ExternalServiceError extends AppError {
 }
 
 /**
- * 503 – in-flight cap exceeded on a money/RPC path.
+ * 503 - operator kill switch for public chat writes (ENABLE_CHAT_WRITE=false).
+ * Reads (GET /api/chat/history) remain available while this is returned.
+ */
+export class ChatWriteDisabledError extends AppError {
+  constructor(
+    message = "Chat writes are currently disabled by the operator (ENABLE_CHAT_WRITE=false). Chat history remains readable.",
+  ) {
+    super(message, 503, ErrorCode.CHAT_WRITE_DISABLED);
+    this.name = "ChatWriteDisabledError";
+  }
+}
+
+/**
+ * 503 - in-flight cap exceeded on a money/RPC path.
  * Distinct from a generic upstream failure so the error handler can set Retry-After.
  */
 export class BackpressureError extends ExternalServiceError {
@@ -250,6 +264,14 @@ export const ERROR_CATALOG: readonly ErrorCatalogEntry[] = [
     description:
       "Upstream dependency (database, Soroban RPC, oracle) is unavailable or " +
       "returned an unexpected error. Retry with backoff.",
+  },
+  {
+    code: ErrorCode.CHAT_WRITE_DISABLED,
+    status: 503,
+    errorClass: "ChatWriteDisabledError",
+    description:
+      "Public chat writes are temporarily disabled by the operator " +
+      "(ENABLE_CHAT_WRITE=false). Reads such as GET /api/chat/history still work; retry later.",
   },
   {
     code: ErrorCode.CONFIGURATION_ERROR,

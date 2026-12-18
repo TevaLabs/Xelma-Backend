@@ -22,6 +22,8 @@ export interface AppConfig {
   dataStore: "memory" | "postgres";
   enableSimulation: boolean;
   enableMultiplayerSocial: boolean;
+  /** Operator kill switch for public chat writes (POST /api/chat/send). Reads stay on. */
+  enableChatWrite: boolean;
   metricsScrapeToken: string;
   /** Lightweight Socket.IO without Prisma chat/session (hackathon demos). */
   socketDemoMode: boolean;
@@ -144,6 +146,7 @@ function buildConfig(): Config {
     ),
     enableSimulation: v.boolean(env.ENABLE_SIMULATION, false),
     enableMultiplayerSocial: v.boolean(env.ENABLE_MULTIPLAYER_SOCIAL, true),
+    enableChatWrite: v.boolean(env.ENABLE_CHAT_WRITE, true),
     metricsScrapeToken: v.optional(env.METRICS_SCRAPE_TOKEN, ""),
     socketDemoMode: v.boolean(
       env.SOCKET_DEMO_MODE ??
