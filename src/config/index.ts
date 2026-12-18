@@ -144,7 +144,7 @@ function buildConfig(): Config {
     ),
     enableSimulation: v.boolean(env.ENABLE_SIMULATION, false),
     enableMultiplayerSocial: v.boolean(env.ENABLE_MULTIPLAYER_SOCIAL, true),
-    metricsScrapeToken: v.optional(env.METRICS_SCRAPE_TOKEN, ""),
+    metricsScrapeToken: v.optional(env.METRICS_SCRAPE_TOKEN ?? env.METRICS_BEARER_TOKEN, ""),
     socketDemoMode: v.boolean(
       env.SOCKET_DEMO_MODE ??
         (env.DATA_STORE === "memory" || env.DATA_MODE === "mock"

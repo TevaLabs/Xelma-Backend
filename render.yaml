@@ -75,6 +75,10 @@ services:
         sync: false
       - key: JWT_EXPIRY
         value: 7d
+      # Prometheus scrape auth for GET /metrics. Set a strong secret and point
+      # Prometheus at https://<service>/metrics with Authorization: Bearer <token>.
+      - key: METRICS_SCRAPE_TOKEN
+        sync: false
       - key: CLIENT_URL
         sync: false
       - key: XELMA_API_KEY

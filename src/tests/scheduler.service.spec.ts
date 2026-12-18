@@ -30,6 +30,14 @@ jest.mock("../services/notification.service", () => ({
   },
 }));
 
+jest.mock("../services/dead-letter-queue.service", () => ({
+  __esModule: true,
+  default: {
+    cleanupResolved: jest.fn().mockResolvedValue(0),
+  },
+  getDlqResolvedRetentionDays: jest.fn().mockReturnValue(7),
+}));
+
 jest.mock("../services/payout-reconciliation.service", () => ({
   __esModule: true,
   default: {
@@ -172,7 +180,7 @@ describeDb("SchedulerService", () => {
     it("does not schedule tasks when AUTO_RESOLVE_ENABLED is not set", () => {
       schedulerService.start();
 
-      expect(cron.schedule).toHaveBeenCalledTimes(6);
+      expect(cron.schedule).toHaveBeenCalledTimes(8);
       expect(cron.schedule).toHaveBeenCalledWith(
         "0 2 * * *",
         expect.any(Function),
@@ -204,7 +212,7 @@ describeDb("SchedulerService", () => {
 
       schedulerService.start();
 
-      expect(cron.schedule).toHaveBeenCalledTimes(6);
+      expect(cron.schedule).toHaveBeenCalledTimes(8);
       expect(cron.schedule).toHaveBeenCalledWith(
         "0 2 * * *",
         expect.any(Function),
@@ -231,12 +239,12 @@ describeDb("SchedulerService", () => {
       );
     });
 
-    it('schedules exactly seven tasks when AUTO_RESOLVE_ENABLED is "true"', () => {
+    it('schedules exactly nine tasks when AUTO_RESOLVE_ENABLED is "true"', () => {
       process.env.AUTO_RESOLVE_ENABLED = "true";
 
       schedulerService.start();
 
-      expect(cron.schedule).toHaveBeenCalledTimes(7);
+      expect(cron.schedule).toHaveBeenCalledTimes(9);
     });
 
     it("schedules the payout reconciliation job at the default 5-minute cadence", () => {
@@ -270,9 +278,9 @@ describeDb("SchedulerService", () => {
 
       schedulerService.start();
 
-      // 5 base jobs (cleanup, retention, outbox poll, outbox cleanup, bet
-      // reconciliation is also gated -> skipped) minus auto-resolve.
-      expect(cron.schedule).toHaveBeenCalledTimes(4);
+      // 6 base jobs (cleanup, retention, outbox poll, outbox cleanup, DLQ
+      // cleanup; bet reconciliation is also gated -> skipped) minus auto-resolve.
+      expect(cron.schedule).toHaveBeenCalledTimes(5);
       expect(cron.schedule).not.toHaveBeenCalledWith(
         "*/5 * * * *",
         expect.any(Function),
@@ -650,6 +658,51 @@ describeDb("SchedulerService", () => {
       schedulerService.start();
 
       expect(cron.schedule).toHaveBeenCalledWith("0 3 * * *", expect.any(Function));
+    });
+  });
+
+  // ── cleanupResolvedDeadLetters() (#1109) ────────────────────────────────────
+
+  describe('cleanupResolvedDeadLetters()', () => {
+    const originalEnv = process.env;
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+    });
+
+    it('delegates to the DLQ service with the default retention', async () => {
+      delete process.env.DLQ_RESOLVED_RETENTION_DAYS;
+      const { default: dlq, getDlqResolvedRetentionDays } = require('../services/dead-letter-queue.service');
+      (getDlqResolvedRetentionDays as any).mockReturnValue(7);
+      (dlq.cleanupResolved as any).mockResolvedValue(4);
+
+      await schedulerService.cleanupResolvedDeadLetters();
+
+      expect(dlq.cleanupResolved).toHaveBeenCalledWith(7);
+    });
+
+    it('uses DLQ_RESOLVED_RETENTION_DAYS when valid', async () => {
+      process.env.DLQ_RESOLVED_RETENTION_DAYS = '14';
+      const { default: dlq, getDlqResolvedRetentionDays } = require('../services/dead-letter-queue.service');
+      (getDlqResolvedRetentionDays as any).mockReturnValue(14);
+      (dlq.cleanupResolved as any).mockResolvedValue(2);
+
+      await schedulerService.cleanupResolvedDeadLetters();
+
+      expect(dlq.cleanupResolved).toHaveBeenCalledWith(14);
+    });
+
+    it('schedules the DLQ cleanup job with the configured cron', () => {
+      process.env.DLQ_CLEANUP_CRON = '10 4 * * *';
+      schedulerService.start();
+      expect(cron.schedule).toHaveBeenCalledWith('10 4 * * *', expect.any(Function));
+      schedulerService.stop();
+    });
+
+    it('does not throw when DLQ cleanup fails', async () => {
+      const { default: dlq } = require('../services/dead-letter-queue.service');
+      (dlq.cleanupResolved as any).mockRejectedValue(new Error('db down'));
+      await expect(schedulerService.cleanupResolvedDeadLetters()).resolves.not.toThrow();
     });
   });
 

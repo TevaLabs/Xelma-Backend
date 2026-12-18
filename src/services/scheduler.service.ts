@@ -13,6 +13,7 @@ import { prisma } from '../lib/prisma';
 import { RoundLifecycleOutcome } from '../types/round.types';
 import websocketService from './websocket.service';
 import outboxService, { OutboxDispatchHandlers, getOutboxPollIntervalSeconds } from './outbox.service';
+import deadLetterQueueService, { getDlqResolvedRetentionDays } from './dead-letter-queue.service';
 import reconciliationService from './reconciliation.service';
 import payoutReconciliationService from './payout-reconciliation.service';
 import predictionReconciliationService from './prediction-reconciliation.service';
@@ -45,6 +46,14 @@ class SchedulerService {
     */
    static getCleanupCronExpression(): string {
       return process.env.NOTIFICATION_CLEANUP_CRON || '0 2 * * *';
+   }
+
+   /**
+    * DLQ resolved-row cleanup cron expression.
+    * Defaults to daily at 3:45 AM ("45 3 * * *").
+    */
+   static getDlqCleanupCronExpression(): string {
+      return process.env.DLQ_CLEANUP_CRON || '45 3 * * *';
    }
 
    /**
@@ -87,6 +96,18 @@ class SchedulerService {
       this.cronTasks.push(
          cron.schedule('30 3 * * *', async () => {
             await this.cleanupOutbox();
+         })
+      );
+
+      // DLQ cleanup — runs daily at 3:45 AM. Deletes RESOLVED rows older than
+      // DLQ_RESOLVED_RETENTION_DAYS (default 7) so replayed failures don't accumulate.
+      const dlqCleanupCron = SchedulerService.getDlqCleanupCronExpression();
+      logger.info(
+         `Starting DLQ cleanup scheduler (cron: "${dlqCleanupCron}", retention: ${getDlqResolvedRetentionDays()} days)`
+      );
+      this.cronTasks.push(
+         cron.schedule(dlqCleanupCron, async () => {
+            await this.cleanupResolvedDeadLetters();
          })
       );
 
@@ -513,7 +534,7 @@ betAccepted: async (payload) => {
       try {
          lock.assertHeld();
          const result = await outboxService.processOutbox(this.buildOutboxHandlers());
-         if (result.processed > 0 || result.failed > 0) {
+         if (result.processed > 0 || result.failed > 0 || result.reclaimed > 0) {
             logger.info('Outbox poll completed', result);
          }
       } catch (error) {
@@ -554,6 +575,44 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
              return;
           }
           logger.error('Error in outbox cleanup scheduler:', error);
+       }
+    }
+
+    /**
+     * Delete old RESOLVED dead-letter rows.
+     * @visibleForTesting
+     */
+    async cleanupResolvedDeadLetters(): Promise<void> {
+       await withDistributedLock(
+          'dlq-resolved-cleanup',
+          lock => this.cleanupResolvedDeadLettersInternal(lock),
+          { ttlSeconds: 60, maxHoldSeconds: 900 }
+       );
+    }
+
+    private async cleanupResolvedDeadLettersInternal(lock: LockHandle): Promise<void> {
+       const retentionDays = getDlqResolvedRetentionDays();
+       try {
+          lock.assertHeld();
+          const count = await deadLetterQueueService.cleanupResolved(retentionDays);
+          if (count > 0) {
+             logger.info(`DLQ cleanup: removed ${count} resolved row(s)`);
+          }
+          schedulerItemsProcessedTotal.inc(
+             { job: 'dlq_cleanup', outcome: 'success' },
+             count
+          );
+          schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'success' });
+       } catch (error) {
+          if (isLockLostError(error)) {
+             logger.warn('Aborted DLQ cleanup: distributed lock lost', {
+                reason: error.reason,
+             });
+             schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'aborted' });
+             return;
+          }
+          logger.error('Error in DLQ cleanup scheduler:', error);
+          schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'failure' });
        }
     }
 

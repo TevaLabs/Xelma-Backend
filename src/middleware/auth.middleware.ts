@@ -212,8 +212,9 @@ export const requireAdmin = requireRole([UserRole.ADMIN], {
 
 /**
  * Middleware to authenticate Prometheus metrics scrape.
- * Allows access if a valid Bearer token matching METRICS_SCRAPE_TOKEN is provided,
- * otherwise falls back to requiring an Admin JWT.
+ * Allows access if a valid Bearer token matching METRICS_SCRAPE_TOKEN
+ * (or the legacy METRICS_BEARER_TOKEN alias) is provided, otherwise falls
+ * back to requiring an Admin JWT.
  *
  * Always requires auth, in every environment: this is also mounted on the
  * admin dashboard's duplicate scrape route (`GET /api/admin/metrics/metrics`),
