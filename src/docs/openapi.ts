@@ -14,7 +14,8 @@ export const swaggerSpec = swaggerJSDoc({
     info: {
       title: 'Prediction Game API',
       description:
-        'API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests.',
+        'API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests. ' +
+        'Real-time Socket.IO events are documented in src/docs/websocket.md and published as a machine-readable catalog at docs/socket-events.json (checked by `npm run check:socket-catalog`).',
       version: '1.0.0',
     },
     servers: [
