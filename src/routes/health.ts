@@ -15,6 +15,7 @@ import {
   sorobanRpcSlowThresholdMs,
 } from '../services/soroban-rpc-probe';
 import type { SorobanRpcProbeResult } from '../services/soroban-rpc-probe';
+import { checkSchemaReadiness } from '../services/schema-readiness.service';
 
 const router = Router();
 
@@ -153,29 +154,69 @@ async function checkOracle(): Promise<{
   }
 }
 
+async function checkSchemaReadinessStatus(): Promise<{
+  status: string;
+  durationMs: number;
+  schema?: string;
+  pendingMigrations?: number;
+  pendingNames?: string[];
+  error?: string;
+}> {
+  const start = Date.now();
+  try {
+    const result = await checkSchemaReadiness(prisma);
+    const status = result.ready
+      ? 'healthy'
+      : result.schema === 'outdated'
+        ? 'outdated'
+        : 'unknown';
+    return {
+      status,
+      durationMs: Date.now() - start,
+      schema: result.schema,
+      pendingMigrations: result.pendingMigrations,
+      pendingNames: result.pendingNames,
+    };
+  } catch (err) {
+    logger.warn('Health check: schema readiness failed', { error: err });
+    return {
+      status: 'unknown',
+      durationMs: Date.now() - start,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 /**
  * Shared deep readiness handler used by both GET / (legacy /health mount) and
- * GET /ready (/health/ready). Evaluates database, Redis, Soroban, and Oracle.
+ * GET /ready (/health/ready). Evaluates database, Redis, Soroban, Oracle, and
+ * schema compatibility.
  */
 async function handleReadinessCheck(res: Response, enforceReadiness: boolean): Promise<void> {
   setNoStore(res);
   const startTime = Date.now();
+  const bypassDatabaseChecks = enforceReadiness && !isDatabaseConfigured();
 
-  const [database, redis, soroban, oracle] = await Promise.all([
-    enforceReadiness && !isDatabaseConfigured()
+  const [database, redis, soroban, oracle, schema] = await Promise.all([
+    bypassDatabaseChecks
       ? Promise.resolve({ status: 'bypassed', durationMs: 0 })
       : checkDatabase(),
     checkRedis(),
     checkSoroban(),
     checkOracle(),
+    bypassDatabaseChecks
+      ? Promise.resolve({ status: 'bypassed', durationMs: 0 })
+      : checkSchemaReadinessStatus(),
   ]);
 
-  const services = { database, redis, soroban, oracle };
+  const services = { database, redis, soroban, oracle, schema };
+  const schemaNotReady = schema.status !== 'healthy' && schema.status !== 'bypassed';
 
   let overallStatus: 'healthy' | 'degraded' | 'unhealthy';
-  if (database.status === 'unhealthy') {
+  if (database.status === 'unhealthy' || (enforceReadiness && schemaNotReady)) {
     overallStatus = 'unhealthy';
   } else if (
+    schemaNotReady ||
     redis.status === 'degraded' ||
     soroban.status === 'degraded' ||
     oracle.status === 'degraded' ||
