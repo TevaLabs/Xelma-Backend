@@ -1,5 +1,8 @@
-import { z } from "zod";
-import { MONEY_SCALE, toDecimal } from "./decimal.util";
+import {
+  fitsMoneyScale,
+  moneyScaleMessage,
+  positiveDecimalNumberSchema,
+} from "../schemas/money.schema";
 
 /** Default cap, in XLM (the same unit as every `amount` field in the API). */
 export const DEFAULT_MAX_STAKE = 1_000_000;
@@ -15,22 +18,13 @@ export function getMaxStake(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_STAKE;
 }
 
-/** Prisma stores money as Decimal(20, 8), so inputs may use at most 8 dp. */
-function fitsMoneyScale(value: number): boolean {
-  return toDecimal(value).decimalPlaces() <= MONEY_SCALE;
-}
-
 /** Positive, finite amount in XLM that does not exceed the configured cap. */
 export function stakeAmountSchema(requiredMessage = "amount is required", invalidMessage = "amount must be a positive number") {
-  return z
-    .number({ message: requiredMessage })
-    .positive(invalidMessage)
+  return positiveDecimalNumberSchema(requiredMessage, invalidMessage)
     .refine((value) => value <= getMaxStake(), {
       message: `amount must not exceed the maximum stake of ${getMaxStake()} XLM`,
     })
-    .refine(fitsMoneyScale, {
-      message: `amount must have at most ${MONEY_SCALE} decimal places`,
-    });
+    .refine(fitsMoneyScale, { message: moneyScaleMessage("amount") });
 }
 
 /**
@@ -38,13 +32,12 @@ export function stakeAmountSchema(requiredMessage = "amount is required", invali
  * amounts so an accepted request cannot be rejected later when it is stored.
  */
 export function precisionPriceSchema() {
-  return z
-    .number({ message: "predictedPrice is required" })
-    .positive("predictedPrice must be a positive number")
+  return positiveDecimalNumberSchema(
+    "predictedPrice is required",
+    "predictedPrice must be a positive number",
+  )
     .refine((value) => value <= getMaxStake(), {
       message: `predictedPrice must not exceed the maximum of ${getMaxStake()} XLM`,
     })
-    .refine(fitsMoneyScale, {
-      message: `predictedPrice must have at most ${MONEY_SCALE} decimal places`,
-    });
+    .refine(fitsMoneyScale, { message: moneyScaleMessage("predictedPrice") });
 }
