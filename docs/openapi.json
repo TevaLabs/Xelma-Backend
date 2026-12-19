@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Prediction Game API",
-    "description": "API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests.",
+    "description": "API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests. Real-time Socket.IO events are documented in src/docs/websocket.md and published as a machine-readable catalog at docs/socket-events.json (checked by `npm run check:socket-catalog`).",
     "version": "1.0.0"
   },
   "servers": [
@@ -3817,7 +3817,43 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Maximum entries to replay (clamped to [1, 200], default 50)."
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "When true, preview the replay without dispatching."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Replay summary (or dry-run previews)"
+          },
+          "400": {
+            "description": "Invalid request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/admin/dead-letter/{id}/retry": {
@@ -3830,7 +3866,41 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "When true, preview the replay without dispatching."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Replay result (or dry-run preview)"
+          },
+          "400": {
+            "description": "Invalid request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dead-letter entry not found"
+          }
+        }
       }
     },
     "/api/admin/cors-diagnostics": {

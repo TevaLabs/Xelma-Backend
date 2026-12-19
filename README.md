@@ -1508,7 +1508,7 @@ socket.on("bet:accepted", (data) => {
 });
 ```
 
-## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract.
+## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract and [`docs/socket-events.json`](docs/socket-events.json) for the machine-readable server-to-client event catalog (`npm run check:socket-catalog`).
 
 ## Testing
 

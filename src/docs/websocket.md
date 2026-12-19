@@ -6,6 +6,12 @@ This document defines the real-time event contract, lifecycle events, and type s
 > [`src/types/socket-events.ts`](../types/socket-events.ts). Server emits and
 > client listeners share these types, giving you compile-time safety.
 > Frontend projects can import `TypedClientSocket` directly from that file.
+>
+> **Machine-readable catalog**: [`docs/socket-events.json`](../../docs/socket-events.json)
+> lists every server-to-client event, its payload type, and a short description
+> for code generation and tooling. `npm run check:socket-catalog` (also part of
+> `npm run docs:verify`) fails CI when the catalog drifts from
+> `ServerToClientEvents`.
 
 ---
 
