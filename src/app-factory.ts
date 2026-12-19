@@ -185,6 +185,17 @@ export function resolveFeatures(
       resolved.multiplayerSocial && config.app.enableMultiplayerSocial;
   }
 
+  // ENABLE_GLOBAL_API_RATE_LIMIT opts full mode into the global /api
+  // read/write limiters (Issue #1122). Default remains false for backward
+  // compatibility; an explicit override still wins.
+  if (
+    mode === 'full' &&
+    overrides.globalApiRateLimit === undefined &&
+    process.env.ENABLE_GLOBAL_API_RATE_LIMIT?.toLowerCase() === 'true'
+  ) {
+    resolved.globalApiRateLimit = true;
+  }
+
   return resolved;
 }
 
@@ -206,6 +217,7 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
   app.use(requestIdMiddleware);
 
   const jsonLimit = process.env.JSON_BODY_LIMIT || '16kb';
+  const urlencodedLimit = process.env.URLENCODED_BODY_LIMIT || '32kb';
   const chatLimit = process.env.CHAT_BODY_LIMIT || jsonLimit;
   const predictionsLimit = process.env.PREDICTIONS_BODY_LIMIT || jsonLimit;
 
@@ -215,7 +227,7 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
 
   app.use(express.json({ limit: jsonLimit }));
   if (mode === 'full') {
-    app.use(express.urlencoded({ extended: true, limit: jsonLimit }));
+    app.use(express.urlencoded({ extended: true, limit: urlencodedLimit }));
   }
 
   app.use(

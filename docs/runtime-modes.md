@@ -27,6 +27,7 @@ behavior, or choosing the right flags for a deployment profile.
 | `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | `true` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `config.app.roundsMockMode` | `true`, `false` | `false` | `src/config/index.ts` |
 | `API_ONLY` | `process.env.API_ONLY` | `true`, `false` | `false` | `src/index.ts` |
+| `ENABLE_GLOBAL_API_RATE_LIMIT` | `process.env.ENABLE_GLOBAL_API_RATE_LIMIT` | `true`, `false` | `false` (full), always on (hackathon) | `src/app-factory.ts` |
 | `SOROBAN_FAIL_CLOSED` | `config.soroban.failClosed` | `true`, `false` | `false` | `src/config/index.ts` |
 
 ### DATA_STORE auto-derivation
@@ -145,6 +146,19 @@ in `round.service`, `round.routes`, and `resolution.service`. Policy helper:
 
 > The active mode is logged at startup:
 > `Soroban money-path policy: FAIL-CLOSED ...` or `FAIL-OPEN ...`.
+
+### ENABLE_GLOBAL_API_RATE_LIMIT
+
+Opts the `full` backend into mounting the global `/api` read (`apiRateLimiter`)
+and write (`writeRateLimiter`) rate limiters as a safety net alongside per-route
+limiters (Issue #1122). Hackathon mode always enables `globalApiRateLimit`.
+
+| `ENABLE_GLOBAL_API_RATE_LIMIT` | Behavior in `full` mode | Use case |
+|---|---|---|
+| `false` (default) | Relies on per-route rate limiters only (`globalApiRateLimit: false`) | Backward-compatible default |
+| `true` | Mounts `apiRateLimiter` and `writeRateLimiter` across all `/api/*` routes | **Recommended for production** so newly added routes cannot ship without read/write limits |
+
+**Implementation:** `src/app-factory.ts` (`resolveFeatures`, `createApp`), `src/middleware/rateLimiter.middleware.ts`.
 
 ### ROUNDS_MOCK_MODE
 
@@ -297,6 +311,7 @@ for your current workflow.
 | `DATA_STORE` | `src/config/index.ts`, `src/repositories/` |
 | `BET_STUB_MODE` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `src/config/index.ts`, `src/services/round.service.ts` |
+| `ENABLE_GLOBAL_API_RATE_LIMIT` | `src/app-factory.ts`, `src/middleware/rateLimiter.middleware.ts` |
 | `SOROBAN_FAIL_CLOSED` | `src/config/index.ts`, `src/services/soroban.service.ts` |
 | Mock data | `src/data/mockData.ts` |
 

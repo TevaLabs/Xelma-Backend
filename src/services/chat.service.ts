@@ -1,7 +1,12 @@
 import { prisma } from '../lib/prisma';
 import websocketService from './websocket.service';
 import logger from '../utils/logger';
-import { sanitizeChatContent, validateContentLength } from '../utils/sanitization.util';
+import {
+  escapeRegExp,
+  loadProfanityBlocklist,
+  sanitizeChatContent,
+  validateContentLength,
+} from '../utils/sanitization.util';
 import { ChatMessage } from '../types/chat.types';
 import {
   buildCursorMeta,
@@ -12,21 +17,31 @@ import {
   trimSentinel,
 } from '../utils/pagination.util';
 
-// Profanity blocklist - case-insensitive matching
-const PROFANITY_LIST = [
-  'fuck',
-  'shit',
-  'ass',
-  'bitch',
-  'damn',
-  'bastard',
-  'crap',
-  'dick',
-  'piss',
-  'cunt',
-];
-
 class ChatService {
+  private cachedProfanityKey: string | null = null;
+  private cachedProfanityList: string[] | null = null;
+
+  /**
+   * Resolve the active profanity blocklist, caching by env configuration key
+   * so repeated messages avoid redundant disk I/O while env updates take effect.
+   */
+  getProfanityList(): string[] {
+    const configKey = `${process.env.CHAT_PROFANITY_LIST_PATH ?? ''}|${process.env.CHAT_PROFANITY_LIST ?? ''}`;
+    if (this.cachedProfanityList === null || this.cachedProfanityKey !== configKey) {
+      this.cachedProfanityList = loadProfanityBlocklist();
+      this.cachedProfanityKey = configKey;
+    }
+    return this.cachedProfanityList;
+  }
+
+  /**
+   * Force reload of the profanity blocklist from configured source (file or env).
+   */
+  reloadProfanityList(): string[] {
+    this.cachedProfanityKey = null;
+    this.cachedProfanityList = null;
+    return this.getProfanityList();
+  }
   /**
    * Send a new chat message
    * 
@@ -225,11 +240,11 @@ class ChatService {
   private filterProfanity(content: string): string {
     let filtered = content;
 
-    for (const word of PROFANITY_LIST) {
+    for (const word of this.getProfanityList()) {
       // Use word boundary regex for case-insensitive matching
       // Note: regex word boundaries may not work perfectly with HTML entities,
       // but profanity filtering is a secondary layer after sanitization
-      const regex = new RegExp(`\\b${word}\\b`, 'gi');
+      const regex = new RegExp(`\\b${escapeRegExp(word)}\\b`, 'gi');
       filtered = filtered.replace(regex, '*'.repeat(word.length));
     }
 
