@@ -4,6 +4,7 @@ import hackathonService from '../services/hackathon.service';
 import sorobanService from '../services/soroban.service';
 import logger from '../utils/logger';
 import { serializeMoney } from '../utils/decimal.util';
+import { stroopsToXlm } from '../utils/payout.util';
 import { serializeUserBalance } from '../serializers/monetary.serializer';
 import { sendSuccess } from '../utils/response';
 import { computeXp, computeRankTitle } from '../utils/user-rank.util';
@@ -84,7 +85,7 @@ router.get('/:address/stats', validateStellarAddressParam('address'), async (req
 
       const xp = computeXp(contractStats.total_wins, contractStats.best_streak);
       // Convert pending winnings from stroops to XLM for the response
-      const pendingWinningsXlm = serializeMoney(Number(pendingWinnings) / 10_000_000);
+      const pendingWinningsXlm = serializeMoney(stroopsToXlm(pendingWinnings));
 
       return sendSuccess(res, {
         address,

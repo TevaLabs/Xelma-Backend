@@ -1,8 +1,9 @@
-import { Router, Request, Response, NextFunction } from "express";
+import { Router, Request, Response } from "express";
 import { validate } from "../middleware/validate.middleware";
 import { authenticateUser, AuthenticatedRequest } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/errorHandler.middleware";
 import {
+  createTournamentSchema,
   joinTournamentParamsSchema,
   tournamentListQuerySchema,
   TournamentListQuery,
@@ -79,15 +80,11 @@ const router = Router();
 router.get(
   "/",
   validate(tournamentListQuerySchema, "query"),
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const query = req.query as unknown as TournamentListQuery;
-      const result = await tournamentService.listTournaments(query);
-      return sendSuccess(res, result.data, { pagination: result.pagination });
-    } catch (error) {
-      return next(error);
-    }
-  },
+  asyncHandler(async (req: Request, res: Response) => {
+    const query = req.query as unknown as TournamentListQuery;
+    const result = await tournamentService.listTournaments(query);
+    return sendSuccess(res, result.data, { pagination: result.pagination });
+  }),
 );
 
 /**
@@ -133,6 +130,7 @@ router.get(
 router.post(
   "/",
   authenticateUser,
+  validate(createTournamentSchema),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const created = await tournamentService.createTournament(req.body);
     return sendSuccess(res, created);

@@ -3,7 +3,7 @@ import type { Client as XelmaClient, BetSide, OraclePayload, RoundMode, UserStat
 import config from "../config";
 import logger from "../utils/logger";
 import { toDecimal } from "../utils/decimal.util";
-import { stroopsToXlm } from "../utils/payout.util";
+import { stroopsToXlmNumber } from "../utils/payout.util";
 import { withTimeout, TimeoutResult } from "../utils/timeout-wrapper";
 import { CircuitBreaker, CircuitBreakerOpenError } from "../utils/circuit-breaker";
 import { createConcurrencyLimiter } from "../utils/backpressure";
@@ -78,7 +78,7 @@ export function parseClaimResult(
 
   return {
     state: "on-chain-success",
-    amount: stroopsToXlm(claimedStroops),
+    amount: stroopsToXlmNumber(claimedStroops),
     txHash: sent.sendTransactionResponse?.hash,
   };
 }

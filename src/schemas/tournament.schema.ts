@@ -31,3 +31,32 @@ export const tournamentListQuerySchema = offsetPaginationSchema.extend({
 });
 
 export type TournamentListQuery = z.infer<typeof tournamentListQuerySchema>;
+
+/**
+ * Monetary fields accepted on tournament write payloads.
+ * Non-negative decimal string with at most 8 fractional digits (Decimal(20, 8)).
+ */
+export const tournamentMoneySchema = z
+  .string({ message: "must be a decimal string" })
+  .regex(
+    /^\d+(\.\d{1,8})?$/,
+    "must be a non-negative decimal string with up to 8 decimal places",
+  );
+
+export const createTournamentSchema = z.object({
+  name: z.string().min(1, "name is required"),
+  description: z.string(),
+  mode: tournamentModeSchema,
+  entryFee: tournamentMoneySchema,
+  prizePool: tournamentMoneySchema,
+  maxParticipants: z.number().int().min(1, "maxParticipants must be at least 1"),
+  startTime: z.coerce.date(),
+  endTime: z.coerce.date(),
+  rounds: z.number().int().min(1, "rounds must be at least 1"),
+});
+
+export type CreateTournamentInput = z.infer<typeof createTournamentSchema>;
+
+export const updateTournamentSchema = createTournamentSchema.partial();
+
+export type UpdateTournamentInput = z.infer<typeof updateTournamentSchema>;
