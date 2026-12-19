@@ -89,9 +89,13 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
 
     const res = await request(app).get('/health/ready');
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(503);
     expect(res.body.data.status).toBe('unhealthy');
     expect(res.body.data.services.database.status).toBe('unhealthy');
+
+    const legacy = await request(app).get('/health');
+    expect(legacy.status).toBe(200);
+    expect(legacy.body.data.status).toBe('unhealthy');
   });
 });
 

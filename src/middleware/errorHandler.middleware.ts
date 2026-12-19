@@ -57,9 +57,14 @@ export function errorHandler(
   err: unknown,
   req: Request,
   res: Response,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _next: NextFunction,
+  next: NextFunction,
+  useErrorNames = false,
 ): void {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   let appError: AppError;
 
   let retryAfterSeconds: number | undefined;
@@ -117,7 +122,10 @@ export function errorHandler(
   });
 
   const body: ErrorResponse & { stack?: string } = {
-    error: appError.message || appError.name, // Ensure textual summary error field is clear
+    // Preserve the hackathon client's legacy error labels.
+    error: useErrorNames && appError.statusCode !== 413
+      ? (err instanceof Error ? err.name : appError.name)
+      : appError.message || appError.name,
     message: appError.message,
     code: appError.code,
     path: req.originalUrl, // <-- Explicitly mapped parameter requirement

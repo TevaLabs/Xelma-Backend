@@ -2636,7 +2636,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Readiness check completed"
+            "description": "Ready to serve traffic"
+          },
+          "503": {
+            "description": "PostgreSQL is unavailable"
           }
         }
       }

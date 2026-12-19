@@ -13,12 +13,13 @@ import { Request, Response } from 'express';
  */
 export function notFoundHandler(req: Request, res: Response): void {
   const requestId = (req as any).requestId;
+  const [pathname] = req.originalUrl.split('?');
 
   res.status(404).json({
     error: 'NotFoundError',
-    message: `Route ${req.method} ${req.path} not found`,
+    message: `Route ${req.method} ${pathname} not found`,
     code: 'NOT_FOUND',
-    path: req.path,
+    path: req.originalUrl,
     timestamp: new Date().toISOString(),
     ...(requestId ? { requestId } : {}),
   });

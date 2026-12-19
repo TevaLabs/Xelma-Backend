@@ -325,7 +325,7 @@ Kubernetes relies on two distinct probe mechanisms to manage container lifecycle
 | Probe Type | Purpose | Failure Consequence | Recommended Endpoint |
 |---|---|---|---|
 | **Liveness Probe** | Detects if the Node.js process is stuck, deadlocked, or unresponsive. | **Container restart** (Kubelet kills the container and initiates restart backoff). | `GET /health/live` (Full mode) or `GET /api/live` (Hackathon mode) |
-| **Readiness Probe** | Detects whether the backend container is ready to accept incoming user traffic. | **Traffic isolation** (Pod removed from Service endpoints; no restarts). | `GET /health/ready` or `GET /health` (Full mode) / `GET /api/ready` (Hackathon mode) |
+| **Readiness Probe** | Detects whether the backend container is ready to accept incoming user traffic. | **Traffic isolation** (Pod removed from Service endpoints; no restarts). | `GET /health/ready` (Full mode) / `GET /api/ready` (Hackathon mode) |
 
 > [!WARNING]
 > **Never probe downstream dependencies (PostgreSQL, Redis, Soroban RPC) in a Liveness Probe!**
@@ -337,21 +337,24 @@ Kubernetes relies on two distinct probe mechanisms to manage container lifecycle
 
 #### 1. Full Backend Mode (`src/index.ts`, `API_MODE=full`)
 
-- **Liveness (`GET /`)**:
-  - Returns `200 OK` with `{ message: "Hello World! Xelma Backend is running", status: "OK" }`.
-  - Exercises Express routing and event loop without querying PostgreSQL or Soroban.
-- **Readiness (`GET /health` or `GET /metrics/readiness`)**:
+- **Liveness (`GET /health/live`)**:
+  - Returns `200 OK` with `data.status: "alive"` without querying downstream services.
+- **Readiness (`GET /health/ready`)**:
   - Evaluates Prisma PostgreSQL connection, Redis cache ping, Soroban RPC initialization, and Price Oracle staleness.
   - Status semantics:
     - `healthy` (`200 OK`): All services online and operational.
     - `degraded` (`200 OK`): Non-critical dependency (e.g. stale price oracle, uninitialized Soroban testnet) is impaired, but backend can still serve requests.
     - `unhealthy` (`503 Service Unavailable`): Critical dependency (PostgreSQL database) unreachable. Pod is immediately removed from load balancing until database connectivity recovers.
 
+- **Legacy health (`GET /health`)** continues to report dependency status with HTTP 200.
+
+Docker uses liveness by default. The full Compose and Render services use readiness to detect an unavailable PostgreSQL database.
+
 #### 2. Hackathon / Mock Mode (`src/server.ts`, `API_MODE=hackathon`)
 
-- **Liveness**: `GET /api` or `GET /api/health`
-- **Readiness (`GET /api/health`)**:
-  - Returns lightweight in-memory and demo status. Database and Redis checks are only evaluated if explicitly configured (`DATA_STORE=postgres`, `REDIS_URL`).
+- **Liveness (`GET /api/live`)** is used by Docker, Compose, and Render.
+- **Readiness (`GET /api/ready`)** returns HTTP 503 when PostgreSQL is configured via `DATA_STORE=postgres` and unavailable.
+- **Demo health (`GET /api/health`)** returns lightweight process and configured dependency status.
 
 ---
 
