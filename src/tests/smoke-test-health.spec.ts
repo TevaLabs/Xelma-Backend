@@ -17,6 +17,9 @@ describe('Smoke test script health check (Issue #897)', () => {
       } else if (req.url === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'healthy', uptime: 10 }));
+      } else if (req.url === '/health-unhealthy') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, data: { status: 'unhealthy', uptime: 10 } }));
       } else if (req.url === '/api/rounds') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ data: { rounds: [] } }));
@@ -84,6 +87,29 @@ describe('Smoke test script health check (Issue #897)', () => {
         expect(stdout).toContain('PASS  GET /api/health');
         expect(stdout).toContain('status=healthy');
         expect(stdout).toContain('Smoke test PASSED');
+        done();
+      }
+    );
+  });
+
+  it('accepts HTTP 503 with status=unhealthy payload as a valid health response (#1115)', (done) => {
+    const smokeScript = path.resolve(__dirname, '../../scripts/smoke-test.js');
+    execFile(
+      process.execPath,
+      [smokeScript, `http://127.0.0.1:${serverPort}`],
+      {
+        env: {
+          ...process.env,
+          HEALTHCHECK_PATH: '/health-unhealthy',
+          SMOKE_SOCKET: 'false',
+          SMOKE_RETRIES: '1',
+          SMOKE_TIMEOUT_MS: '2000',
+        },
+      },
+      (error, stdout) => {
+        expect(error).toBeNull();
+        expect(stdout).toContain('GET /health-unhealthy');
+        expect(stdout).toContain('status=unhealthy');
         done();
       }
     );

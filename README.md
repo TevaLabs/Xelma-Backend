@@ -715,8 +715,18 @@ docker compose --profile hackathon up hackathon
 
 The hackathon service maps port `3001` and probes `/api/live`. The full
 Compose service probes `/health/ready`, which returns HTTP 503 when its
-PostgreSQL dependency is unavailable. The legacy `/health` report returns
-HTTP 200.
+PostgreSQL dependency is unavailable. `GET /health` also returns HTTP 503 when
+the overall status is `unhealthy` (and optionally when `degraded` if
+`HEALTH_DEGRADED_STATUS=503` is set).
+
+#### Vendored Soroban bindings in Docker builds
+
+`package.json` depends on `"@tevalabs/xelma-bindings": "file:vendor/xelma-bindings"`.
+Both the `deps` and production `runner` stages of `Dockerfile` copy `vendor/`
+before running `npm ci` so the local `file:` dependency resolves cleanly during
+`docker build` and `@tevalabs/xelma-bindings` is importable at runtime. Ensure
+`vendor/xelma-bindings/` is present before building (verify with
+`npm run check:bindings` or rebuild via `node scripts/install-bindings.js`).
 
 **Troubleshooting Docker setup**
 

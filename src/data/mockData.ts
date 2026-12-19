@@ -1,4 +1,5 @@
 import { mockDataRepository } from '../repositories/mockData.repository';
+import { toNumber } from '../utils/decimal.util';
 
 /**
  * Data-source matrix
@@ -52,12 +53,12 @@ export const getMockRounds = async (): Promise<MockPredictionRound[]> => {
     if (r.mode === 'updown') {
       return {
         id: r.id, asset: r.asset, mode: 'updown', status: r.status as 'live' | 'new',
-        startPrice: r.startPrice, poolUp: r.poolUp!, poolDown: r.poolDown!, closesAt: r.closesAt
+        startPrice: toNumber(r.startPrice), poolUp: toNumber(r.poolUp), poolDown: toNumber(r.poolDown), closesAt: r.closesAt
       };
     }
     return {
       id: r.id, asset: r.asset, mode: 'precision', status: r.status as 'live' | 'new',
-      startPrice: r.startPrice, totalPool: r.totalPool!, predictionCount: r.predictionCount!, closesAt: r.closesAt
+      startPrice: toNumber(r.startPrice), totalPool: toNumber(r.totalPool), predictionCount: r.predictionCount!, closesAt: r.closesAt
     };
   });
 };
@@ -84,7 +85,7 @@ export const getMockData = async () => {
     prices: mockData.prices,
     platformStats: platformStats ? {
       totalRounds: platformStats.totalRounds,
-      totalVxlmDistributed: platformStats.totalVxlmDistributed,
+      totalVxlmDistributed: toNumber(platformStats.totalVxlmDistributed),
       activePlayers: platformStats.activePlayers,
       totalBetsPlaced: platformStats.totalBetsPlaced,
     } : {
