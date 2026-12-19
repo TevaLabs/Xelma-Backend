@@ -107,6 +107,7 @@ cleanups.
 | `AuthChallenge` | `expiresAt` (challenge lifetime) and `RETENTION_AUTH_CHALLENGES_TTL_DAYS` (default `7`) | `expiresAt` passed **or** older than the TTL |
 | `IdempotencyKey` | Per-key `expiresAt`: 10 min default for `checkIdempotency`/`storeIdempotencyResult`, 24 h default for locks | `expiresAt` passed |
 | Chat messages / audit logs | `RETENTION_CHAT_MESSAGES_TTL_DAYS` / `RETENTION_AUDIT_LOGS_TTL_DAYS` (default `90`) | older than the TTL |
+| `MultiplayerSession` | `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` (default `30`), `RETENTION_MULTIPLAYER_SESSIONS_ENABLED` (default `true`) | `disconnectedAt` is non-null and older than the TTL (active sessions untouched) |
 | Outbox `PROCESSED` rows | `OUTBOX_RETENTION_DAYS` (default `7`) | `processedAt` older than the TTL (daily 03:30 cleanup) |
 | Failed-dispatch `RESOLVED` rows | `DLQ_RESOLVED_RETENTION_DAYS` (default `7`), cron `DLQ_CLEANUP_CRON` (`45 3 * * *`) | `resolvedAt` older than the TTL (daily DLQ cleanup) |
 
@@ -162,6 +163,50 @@ and returns mock data immediately.
 `src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
 routers is mounted is decided by the app mode — see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### API_ONLY
+
+Controls whether `src/index.ts` (`startServer`) runs background oracle/round
+workers alongside the HTTP/WebSocket server, or runs as a stateless API node
+for split HTTP/worker deployments. Parsed case-insensitively by
+`isApiOnlyMode()` (`process.env.API_ONLY?.toLowerCase() === 'true'`).
+
+| Subsystem | `API_ONLY=false` (default) | `API_ONLY=true` |
+|---|---|---|
+| HTTP API routes | Active | Active |
+| WebSocket transport (`initializeSocket`) | Active | Active |
+| `SchedulerService` (outbox poller & retention jobs) | Active | Active (drains outbox in split deploys) |
+| `priceOracle.startPolling()` | Active | **Skipped** |
+| `roundSchedulerService.start()` | Active | **Skipped** |
+| `oracleService.start()` | Active | **Skipped** |
+| WebSocket price broadcast ticker (`setInterval`) | Active | **Skipped** |
+
+**Recommended split-deployment pairing:**
+- **API replicas (`API_ONLY=true`)**: horizontally scaled stateless HTTP + WebSocket nodes sharing `DATABASE_URL` and `REDIS_URL`.
+- **Worker replica (`API_ONLY=false`)**: runs price oracle polling, round scheduling, oracle service, and price broadcasts (guarded by Redis distributed locks when multiple workers run).
+
+**Implementation:** `src/index.ts` (`isApiOnlyMode`, `startServer`). Tests: `src/tests/api-only-mode.spec.ts`.
+
+---
+
+## Post-deploy smoke test profiles
+
+`scripts/smoke-test.js` supports two profiles via `SMOKE_PROFILE`:
+
+| Profile | Default health path | Checks executed | Use case |
+|---|---|---|---|
+| `full` (default) | `/health` | `GET /health`, `GET /api/rounds`, `GET /api/price`, `GET /api/leaderboard`, optional WebSocket | Production / staging full backend (`npm start`) |
+| `hackathon` | `/api/health` | `GET /api/health`, `GET /api/prices`, `GET /api/leaderboard` (skips DB-backed `/api/rounds`, legacy `/api/price`, and WebSocket by default) | Hackathon mock/demo server (`npm run start:hackathon`, `DATA_MODE=mock`) |
+
+Examples:
+```bash
+# Full production backend
+SMOKE_PROFILE=full node scripts/smoke-test.js https://api.example.com
+
+# Hackathon / mock-mode backend
+SMOKE_PROFILE=hackathon node scripts/smoke-test.js https://demo.example.com
+```
+`HEALTHCHECK_PATH` can still override the profile's default health path when needed.
 
 ---
 
@@ -234,16 +279,30 @@ ROUNDS_MOCK_MODE=true
 
 - No infrastructure needed. Run `npm run dev:hackathon`.
 
-### 5. API-only stateless node (split deployment)
+### 5. Split HTTP / worker deployment (`API_ONLY`)
 
+**API replica (stateless HTTP + WebSocket node):**
 ```env
 API_ONLY=true
 DATA_MODE=live
 DATABASE_URL=postgresql://...
+REDIS_URL=redis://...
 ```
 
-- Skips oracle polling, schedulers, and price ticker.
-- Still serves HTTP and WebSocket transport.
+- Serves HTTP routes, WebSocket transport, and `SchedulerService` (outbox/retention).
+- Skips `priceOracle` polling, `roundSchedulerService`, `oracleService`, and WebSocket price broadcast ticker.
+
+**Worker replica (background schedulers + oracle):**
+```env
+API_ONLY=false
+DATA_MODE=live
+ROUND_SCHEDULER_ENABLED=true
+AUTO_RESOLVE_ENABLED=true
+DATABASE_URL=postgresql://...
+REDIS_URL=redis://...
+```
+
+- Runs oracle polling, round scheduler, auto-resolution, and WebSocket price broadcasts.
 
 ---
 
@@ -297,6 +356,7 @@ for your current workflow.
 | `DATA_STORE` | `src/config/index.ts`, `src/repositories/` |
 | `BET_STUB_MODE` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `src/config/index.ts`, `src/services/round.service.ts` |
+| `API_ONLY` | `src/index.ts` (`isApiOnlyMode`, `startServer`) |
 | `SOROBAN_FAIL_CLOSED` | `src/config/index.ts`, `src/services/soroban.service.ts` |
 | Mock data | `src/data/mockData.ts` |
 

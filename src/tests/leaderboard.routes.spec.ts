@@ -3,6 +3,7 @@ import request from "supertest";
 import { Express } from "express";
 import { UserRole } from "@prisma/client";
 import { createApp } from "../index";
+import { createApp as createAppFromFactory } from "../app-factory";
 import { generateToken } from "../utils/jwt.util";
 import { encodeCursor } from "../utils/pagination.util";
 
@@ -108,11 +109,13 @@ describe("Leaderboard Routes", () => {
     const response = await request(app).get("/api/leaderboard");
 
     expect(response.status).toBe(200);
-    expect(response.body.leaderboard).toHaveLength(3);
-    expect(response.body.totalUsers).toBe(3);
-    expect(response.body.userPosition).toBeUndefined();
-    expect(response.body.lastUpdated).toBeDefined();
-    expect(response.body.leaderboard[0].rank).toBe(1);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.leaderboard).toHaveLength(3);
+    expect(response.body.data.totalUsers).toBe(3);
+    expect(response.body.data.userPosition).toBeUndefined();
+    expect(response.body.data.lastUpdated).toBeDefined();
+    expect(response.body.data.leaderboard[0].rank).toBe(1);
+    expect(response.body.meta.pagination).toBeDefined();
   });
 
   it("should include authenticated user position when token is provided", async () => {
@@ -130,9 +133,10 @@ describe("Leaderboard Routes", () => {
       .set("Authorization", `Bearer ${userToken}`);
 
     expect(response.status).toBe(200);
-    expect(response.body.userPosition).toBeDefined();
-    expect(response.body.userPosition.userId).toBe("u2");
-    expect(response.body.userPosition.rank).toBe(2);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.userPosition).toBeDefined();
+    expect(response.body.data.userPosition.userId).toBe("u2");
+    expect(response.body.data.userPosition.rank).toBe(2);
   });
 
   it("should respect pagination and return the correct offset slice", async () => {
@@ -145,10 +149,11 @@ describe("Leaderboard Routes", () => {
     const response = await request(app).get("/api/leaderboard?limit=1&offset=1");
 
     expect(response.status).toBe(200);
-    expect(response.body.leaderboard).toHaveLength(1);
-    expect(response.body.leaderboard[0].userId).toBe("u2");
-    expect(response.body.leaderboard[0].rank).toBe(2);
-    expect(response.body.totalUsers).toBe(3);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.leaderboard).toHaveLength(1);
+    expect(response.body.data.leaderboard[0].userId).toBe("u2");
+    expect(response.body.data.leaderboard[0].rank).toBe(2);
+    expect(response.body.data.totalUsers).toBe(3);
   });
 
   it("should reject invalid limit parameter", async () => {
@@ -194,11 +199,12 @@ describe("Leaderboard Routes", () => {
       const response = await request(app).get("/api/leaderboard?limit=2&offset=0");
 
       expect(response.status).toBe(200);
-      expect(response.body.pagination).toBeDefined();
-      expect(response.body.pagination.limit).toBe(2);
-      expect(response.body.pagination.offset).toBe(0);
-      expect(response.body.pagination.total).toBe(3);
-      expect(response.body.pagination.hasNextPage).toBe(true);
+      expect(response.body.success).toBe(true);
+      expect(response.body.meta.pagination).toBeDefined();
+      expect(response.body.meta.pagination.limit).toBe(2);
+      expect(response.body.meta.pagination.offset).toBe(0);
+      expect(response.body.meta.pagination.total).toBe(3);
+      expect(response.body.meta.pagination.hasNextPage).toBe(true);
     });
 
     it("hasNextPage is false on the last page", async () => {
@@ -211,7 +217,8 @@ describe("Leaderboard Routes", () => {
       const response = await request(app).get("/api/leaderboard?limit=10&offset=0");
 
       expect(response.status).toBe(200);
-      expect(response.body.pagination.hasNextPage).toBe(false);
+      expect(response.body.success).toBe(true);
+      expect(response.body.meta.pagination.hasNextPage).toBe(false);
     });
   });
 
@@ -239,11 +246,12 @@ describe("Leaderboard Routes", () => {
       const response = await request(app).get(`/api/leaderboard?limit=3&cursor=${cursor}`);
 
       expect(response.status).toBe(200);
-      expect(response.body.pagination).toBeDefined();
-      expect(response.body.pagination.hasNextPage).toBe(true);
-      expect(typeof response.body.pagination.nextCursor).toBe("string");
-      expect(response.body.totalUsers).toBeUndefined();
-      expect(response.body.pagination.offset).toBeUndefined();
+      expect(response.body.success).toBe(true);
+      expect(response.body.meta.pagination).toBeDefined();
+      expect(response.body.meta.pagination.hasNextPage).toBe(true);
+      expect(typeof response.body.meta.pagination.nextCursor).toBe("string");
+      expect(response.body.data.totalUsers).toBeUndefined();
+      expect(response.body.meta.pagination.offset).toBeUndefined();
     });
 
     it("nextCursor is null on the last page", async () => {
@@ -255,8 +263,9 @@ describe("Leaderboard Routes", () => {
       const response = await request(app).get(`/api/leaderboard?limit=3&cursor=${cursor}`);
 
       expect(response.status).toBe(200);
-      expect(response.body.pagination.hasNextPage).toBe(false);
-      expect(response.body.pagination.nextCursor).toBeNull();
+      expect(response.body.success).toBe(true);
+      expect(response.body.meta.pagination.hasNextPage).toBe(false);
+      expect(response.body.meta.pagination.nextCursor).toBeNull();
     });
 
     it("cursor mode ignores offset param", async () => {
@@ -270,7 +279,46 @@ describe("Leaderboard Routes", () => {
       );
 
       expect(response.status).toBe(200);
-      expect(response.body.pagination.offset).toBeUndefined();
+      expect(response.body.success).toBe(true);
+      expect(response.body.meta.pagination.offset).toBeUndefined();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Cross-mode envelope contract (Issue #1130)
+  // -------------------------------------------------------------------------
+
+  describe("cross-mode leaderboard envelope contract (#1130)", () => {
+    it("shares success, data.leaderboard, and meta.pagination across full and hackathon modes", async () => {
+      mockUserStatsFindMany.mockImplementation(({ take, skip }: any) =>
+        Promise.resolve(sampleStats.slice(skip, skip + take)),
+      );
+      mockUserStatsCount.mockResolvedValue(3);
+      mockUserStatsFindUnique.mockResolvedValue(null);
+
+      const fullApp = createAppFromFactory({ mode: "full" });
+      const hackathonApp = createAppFromFactory({ mode: "hackathon" });
+
+      const [fullRes, hackathonRes] = await Promise.all([
+        request(fullApp).get("/api/leaderboard?limit=10&offset=0"),
+        request(hackathonApp).get("/api/leaderboard?limit=10&offset=0"),
+      ]);
+
+      for (const res of [fullRes, hackathonRes]) {
+        expect(res.status).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data).toBeDefined();
+        expect(Array.isArray(res.body.data.leaderboard)).toBe(true);
+        expect(res.body.meta).toBeDefined();
+        expect(res.body.meta.pagination).toEqual(
+          expect.objectContaining({
+            limit: expect.any(Number),
+            offset: expect.any(Number),
+            total: expect.any(Number),
+            hasNextPage: expect.any(Boolean),
+          }),
+        );
+      }
     });
   });
 });
