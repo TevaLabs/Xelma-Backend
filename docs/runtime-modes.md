@@ -24,7 +24,7 @@ behavior, or choosing the right flags for a deployment profile.
 |---|---|---|---|---|
 | `DATA_MODE` | `config.app.dataMode` | `live`, `mock` | `live` | `src/config/index.ts` |
 | `DATA_STORE` | `config.app.dataStore` | `postgres`, `memory` | auto (see below) | `src/config/index.ts` |
-| `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | `true` | `src/services/bet.service.ts` |
+| `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | unset = on-chain (`false`) | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `config.app.roundsMockMode` | `true`, `false` | `false` | `src/config/index.ts` |
 | `API_ONLY` | `process.env.API_ONLY` | `true`, `false` | `false` | `src/index.ts` |
 | `SOROBAN_FAIL_CLOSED` | `config.soroban.failClosed` | `true`, `false` | `false` | `src/config/index.ts` |
@@ -63,12 +63,19 @@ Soroban or just record the intent **locally**.
 
 | `BET_STUB_MODE` | Behavior | Use case |
 |---|---|---|
-| `true` (default) | Bets recorded locally; no on-chain calls. Returns `{ state: "stub" }`. | Local dev, demos, hackathon — no Soroban keypairs needed |
-| `false` | Bets submitted to Soroban smart contract via `sorobanService.placeBet` / `placePrecisionBet`. | Production or Stellar testnet with deployed contract |
+| `true` | Bets recorded locally; no on-chain calls. Returns `{ state: "stub" }`. | Local dev, demos, hackathon — no Soroban keypairs needed |
+| `false` or unset | Bets submitted to Soroban smart contract via `sorobanService.placeBet` / `placePrecisionBet`. | Production or Stellar testnet with deployed contract |
 
 **Affected endpoints:** `POST /api/bets/up-down`, `POST /api/bets/precision`
 
 **Implementation:** `src/services/bet.service.ts` (`recordUpDownBet`, `recordPrecisionBet`)
+
+**Full-mode preflight:** On-chain mode (`BET_STUB_MODE=false` or unset) requires
+`SOROBAN_ADMIN_SECRET` and a contract id (`SOROBAN_CONTRACT_ID`, alias
+`CONTRACT_ID`) at startup. Missing either fails preflight before the server
+boots, instead of failing on the first bet. `BET_STUB_MODE=true` and hackathon
+mode (`DATA_MODE=mock`) skip these on-chain prerequisites. The production safety
+profile still enforces its stricter secret policy.
 
 > The active mode is logged at startup:
 > `Bet mode: STUB (no on-chain calls)` or `Bet mode: ON-CHAIN (Soroban)`.

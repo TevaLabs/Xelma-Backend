@@ -84,6 +84,39 @@ documented in the [CONTRIBUTING.md](../CONTRIBUTING.md) "Feature flags" table.
 | **Soroban (Stellar)** | On-chain round creation, bet placement, and payout settlement. | `@tevalabs/xelma-bindings` vendored at `vendor/xelma-bindings` |
 | **CoinGecko API** | Real-time XLM/USD price feed (polled every 10 s). | `src/services/oracle.ts` via axios |
 
+### ORM ownership — where do I put a new table?
+
+**Prisma is the single ORM and migration tool.** The schema is
+[`prisma/schema.prisma`](../prisma/schema.prisma), migrations live in
+[`prisma/migrations/`](../prisma/migrations/), and all database access goes
+through [`src/lib/prisma.ts`](../src/lib/prisma.ts). Drizzle was removed; do
+not add Drizzle schemas, configs, tables, seeds, or migrations.
+
+| What you are adding or changing | Where it belongs | Details |
+|---|---|---|
+| A new core domain table | **Prisma** in `prisma/schema.prisma` | Users, rounds, predictions, bets, tournaments, notifications, chat, audit logs, outbox, idempotency keys. |
+| A new hackathon/demo feature table | **Prisma** in `prisma/schema.prisma` | Prefer normal Prisma models. Reuse an existing legacy table only when it is the intended storage. |
+| Existing `hackathon_*` mock tables | **Prisma models mapped to the legacy tables** | `MockRound` → `hackathon_rounds`, `MockLeaderboard` → `hackathon_users`, `MockBet` → `hackathon_bets`. `MockPlatformStat` uses the legacy `MockPlatformStat` table. Change columns in Prisma and add a migration. |
+| A new Hackathon-*only* table with a tempting separate ORM | **Prisma**, not Drizzle | There is one migration and seed toolchain; an extra ORM recreates the dual-schema/dual-migration drift this repo removed. |
+
+**Migration commands:**
+
+```bash
+npm run prisma:generate    # regenerate Prisma client after schema changes
+npm run prisma:migrate     # create/apply a development migration
+npm run db:migrate         # apply committed migrations (prisma migrate deploy)
+npm run db:prepare         # generate client + apply committed migrations
+```
+
+When you add a table: edit `prisma/schema.prisma`, run
+`npm run prisma:migrate` locally, and commit both the schema change and the
+generated SQL under `prisma/migrations/`. Deployments and CI apply committed
+migrations with `npm run db:prepare` / `npm run db:migrate`. Seed data uses
+the same Prisma schema (`npm run db:seed:mock`, `npx prisma db seed`, or
+`npm run db:seed:tournaments`). If a legacy `hackathon_*` table needs a column,
+update its `Mock*` Prisma model and generate a migration — never introduce a
+parallel ORM or direct ad-hoc schema change.
+
 ---
 
 ## Soroban boundary
