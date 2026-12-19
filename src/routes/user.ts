@@ -6,7 +6,7 @@ import logger from '../utils/logger';
 import { serializeMoney } from '../utils/decimal.util';
 import { serializeUserBalance } from '../serializers/monetary.serializer';
 import { sendSuccess } from '../utils/response';
-import { computeXp, computeRankTitle } from '../utils/user-rank.util';
+import { computeXp, computeRankTitle } from '../utils/rank.util';
 
 const router = Router();
 

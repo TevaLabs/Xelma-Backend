@@ -18,7 +18,7 @@ import {
 import config from "../config";
 import { getMockBetHistory } from "../data/mockData";
 import { sendSuccess, sendError } from "../utils/response";
-import { computeXp, computeRankTitle } from "../utils/user-rank.util";
+import { computeXp, computeRankTitle, ROOKIE_RANK_TITLE } from "../utils/rank.util";
 
 const router = Router();
 
@@ -172,7 +172,7 @@ router.get(
         profile: {
           balance: serializeMoney(0),
             xp: 0,
-            rankTitle: "Rookie",
+            rankTitle: ROOKIE_RANK_TITLE,
           },
         });
       }

@@ -1,9 +1,10 @@
 /**
  * Shared XP / rank helpers used by the user route modules.
  *
- * Extracted from `src/routes/user.ts` and `src/routes/user.routes.ts` (Issue
- * #514) so the profile XP score and rank-title thresholds have a single source
- * of truth instead of two copy-pasted implementations that could drift.
+ * Extracted from `src/routes/user.ts` and `src/routes/user.routes.ts` so the
+ * profile XP score and rank-title thresholds have a single source of truth
+ * instead of two copy-pasted implementations that could drift. Both routers
+ * import from here. Nothing else should restate these thresholds.
  */
 
 /** Number of XP points awarded per win. */
@@ -31,7 +32,7 @@ export const ROOKIE_RANK_TITLE = "Rookie";
  * about state or floating-point drift on simple integer math.
  */
 export function computeXp(totalWins: number, bestStreak: number): number {
-  return totalWins * 100 + bestStreak * 50;
+  return totalWins * XP_PER_WIN + bestStreak * XP_PER_STREAK;
 }
 
 /**
