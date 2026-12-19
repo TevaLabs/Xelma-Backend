@@ -3,6 +3,7 @@ import request from 'supertest';
 
 jest.mock('@prisma/client', () => ({
   UserRole: { USER: 'USER', ADMIN: 'ADMIN', ORACLE: 'ORACLE' },
+  GameMode: { UP_DOWN: 'UP_DOWN', LEGENDS: 'LEGENDS' },
   Prisma: {},
   PrismaClient: jest.fn().mockImplementation(() => ({
     $connect: jest.fn(),
@@ -43,6 +44,9 @@ jest.mock('../services/priceService', () => ({
 }));
 
 import { createApp } from '../app-factory';
+import { getPrices } from '../services/priceService';
+
+const mockedGetPrices = getPrices as jest.MockedFunction<typeof getPrices>;
 
 describe('Versioned Price Routes (/api/prices, /api/v1/prices, /api/price, /api/v1/price)', () => {
   const app = createApp({ mode: 'full', features: { deprecationHeaders: true } });
@@ -61,6 +65,37 @@ describe('Versioned Price Routes (/api/prices, /api/v1/prices, /api/price, /api/
     expect(res.body.success).toBe(true);
     expect(res.body.data.xlm).toBe(0.2891);
     expect(res.headers['deprecation']).toBeUndefined();
+  });
+
+  it('returns the same body and cache header on /api/v1/prices as on /api/prices', async () => {
+    const legacy = await request(app).get('/api/prices');
+    const versioned = await request(app).get('/api/v1/prices');
+
+    expect(versioned.status).toBe(legacy.status);
+    expect(versioned.body).toEqual(legacy.body);
+    expect(versioned.headers['cache-control']).toBe(
+      legacy.headers['cache-control'],
+    );
+    expect(legacy.headers['deprecation']).toBe('true');
+    expect(versioned.headers['deprecation']).toBeUndefined();
+    expect(versioned.headers['sunset']).toBeUndefined();
+  });
+
+  it('returns the same 503 envelope on /api/v1/prices as on /api/prices', async () => {
+    mockedGetPrices
+      .mockRejectedValueOnce(new Error('Price data unavailable'))
+      .mockRejectedValueOnce(new Error('Price data unavailable'));
+
+    const legacy = await request(app).get('/api/prices');
+    const versioned = await request(app).get('/api/v1/prices');
+
+    expect(legacy.status).toBe(503);
+    expect(versioned.status).toBe(503);
+    expect(versioned.body).toEqual(legacy.body);
+    expect(versioned.body).toEqual({
+      success: false,
+      error: 'Price data unavailable',
+    });
   });
 
   it('fetches single-asset XLM oracle price from /api/price', async () => {

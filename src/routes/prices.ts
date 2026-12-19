@@ -119,9 +119,9 @@ router.get('/prices', getPricesHandler);
  *
  *       **Deprecation note:** like other unversioned `/api/*` routes on the
  *       production app, responses include `Deprecation` / `Sunset` headers
- *       pointing at a future `/api/v1` successor. There is intentionally no
- *       `/api/v1/price` mirror yet (`GET /price` is on the versioned-alias
- *       allowlist). `/api/price` and `/api/prices` are **not** deprecated
+ *       pointing at the `/api/v1` successor. `/api/v1/prices` and
+ *       `/api/v1/price` are mounted mirrors of the unversioned routes.
+ *       `/api/price` and `/api/prices` are **not** deprecated
  *       relative to each other — they remain separate contracts.
  *     tags:
  *       - prices
