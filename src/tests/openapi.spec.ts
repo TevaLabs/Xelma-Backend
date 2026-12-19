@@ -48,7 +48,7 @@ const REQUIRED_OPERATIONS: RequiredOperation[] = [
   { path: "/api/admin/cors-diagnostics", method: "get", statuses: ["200"] },
 
   // Health / metrics
-  { path: "/health", method: "get", statuses: ["200"] },
+  { path: "/health", method: "get", statuses: ["200", "503"] },
   { path: "/metrics/readiness", method: "get", statuses: ["200", "503"] },
   { path: "/api/price", method: "get", statuses: ["200"] },
   { path: "/api/prices", method: "get", statuses: ["200"] },

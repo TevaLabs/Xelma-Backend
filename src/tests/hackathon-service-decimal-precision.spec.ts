@@ -158,4 +158,44 @@ describe('hackathon.service Decimal-safe balance/pool math', () => {
     // stale balance would land on 10.1 twice.
     expect(mockUsers[0].balance).toBe(9.9);
   });
+
+  it('round-trips known float-poison and stroop-precision amounts without drift (#1118)', async () => {
+    const hackathonService = (await import('../services/hackathon.service')).default;
+
+    mockRounds[0] = {
+      id: 'r1',
+      mode: 'updown',
+      poolUp: 0.14,
+      poolDown: 0.0000001,
+      totalPool: 0,
+      predictionCount: 0,
+    };
+
+    await hackathonService.placeBet('r1', 'GADDR', 0.28, 'UP');
+    await hackathonService.placeBet('r1', 'GADDR', 0.0000002, 'DOWN');
+
+    // 0.14 + 0.28 is 0.42 (not 0.42000000000000004)
+    expect(mockRounds[0].poolUp).toBe(0.42);
+    // 1 stroop + 2 stroops = 3 stroops (0.0000003, not 0.00000030000000000000004)
+    expect(mockRounds[0].poolDown).toBe(0.0000003);
+  });
+
+  it('uses Decimal(20, 8) instead of Float on all hackathon Prisma money columns (#1118)', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const schema = fs.readFileSync(
+      path.resolve(__dirname, '../../prisma/schema.prisma'),
+      'utf8',
+    ) as string;
+
+    const mockSection = schema.slice(schema.indexOf('model MockRound'));
+    expect(mockSection).not.toMatch(/\bFloat\b/);
+    expect(mockSection).toMatch(/startPrice\s+Decimal\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/poolUp\s+Decimal\?\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/poolDown\s+Decimal\?\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/totalPool\s+Decimal\?\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/amount\s+Decimal\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/predictedPrice\s+Decimal\?\s+@db\.Decimal\(20,\s*8\)/);
+    expect(mockSection).toMatch(/totalVxlmDistributed\s+Decimal\s+@db\.Decimal\(20,\s*8\)/);
+  });
 });
