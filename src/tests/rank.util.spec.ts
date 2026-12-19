@@ -1,5 +1,5 @@
 /**
- * Unit tests for the shared XP / rank helpers (Issue #514).
+ * Unit tests for the shared XP / rank helpers.
  *
  * The helpers were extracted from src/routes/user.ts and
  * src/routes/user.routes.ts to give the rank logic a single source of truth.
@@ -14,7 +14,7 @@ import {
   XP_PER_STREAK,
   RANK_THRESHOLDS,
   ROOKIE_RANK_TITLE,
-} from "../utils/user-rank.util";
+} from "../utils/rank.util";
 
 describe("computeXp", () => {
   it("returns 0 when there are no wins and no streak", () => {
@@ -89,6 +89,23 @@ describe("computeRankTitle", () => {
     const mins = RANK_THRESHOLDS.map((t) => t.minXp);
     const sorted = [...mins].sort((a, b) => b - a);
     expect(mins).toEqual(sorted);
+  });
+
+  it("pins the exact Rookie to Diamond threshold table", () => {
+    expect(RANK_THRESHOLDS).toEqual([
+      { minXp: 10_000, title: "Diamond" },
+      { minXp: 5_000, title: "Platinum" },
+      { minXp: 3_000, title: "Gold" },
+      { minXp: 1_500, title: "Silver" },
+      { minXp: 500, title: "Bronze" },
+    ]);
+    expect(ROOKIE_RANK_TITLE).toBe("Rookie");
+  });
+
+  it("stays safe on non-finite XP", () => {
+    expect(computeRankTitle(Number.NaN)).toBe(ROOKIE_RANK_TITLE);
+    expect(computeRankTitle(Number.POSITIVE_INFINITY)).toBe("Diamond");
+    expect(computeRankTitle(Number.NEGATIVE_INFINITY)).toBe(ROOKIE_RANK_TITLE);
   });
 });
 
