@@ -186,13 +186,21 @@ async function handleReadinessCheck(res: Response, enforceReadiness: boolean): P
     overallStatus = 'healthy';
   }
 
+  const failOnDegraded =
+    process.env.HEALTH_DEGRADED_STATUS === '503' ||
+    process.env.HEALTH_FAIL_ON_DEGRADED === 'true';
+  const httpStatus =
+    overallStatus === 'unhealthy' || (overallStatus === 'degraded' && failOnDegraded)
+      ? 503
+      : 200;
+
   sendSuccess(res, {
     status: overallStatus,
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     durationMs: Date.now() - startTime,
     services,
-  }, undefined, enforceReadiness && overallStatus === 'unhealthy' ? 503 : 200);
+  }, undefined, httpStatus);
 }
 
 /**
@@ -217,7 +225,9 @@ router.get('/live', (_req: Request, res: Response) => {
 router.get('/ready', asyncHandler((_req, res) => handleReadinessCheck(res, true)));
 
 /**
- * Legacy health report: GET / (mounted at /health in full mode). Always HTTP 200.
+ * Full health report: GET / (mounted at /health in full mode).
+ * Returns HTTP 200 when healthy (or degraded by default) and HTTP 503 when
+ * overall status is unhealthy (or degraded when HEALTH_DEGRADED_STATUS=503).
  *
  * READINESS VS LIVENESS PROBE GUIDELINES:
  * - Readiness Probe: Point Kubernetes readinessProbe to /health/ready.
@@ -326,13 +336,15 @@ router.get('/health', asyncHandler(async (_req: Request, res: Response) => {
  *     summary: Service health check with dependency checks
  *     description: |
  *       Checks DB, Redis, Soroban, and Oracle health with timeout bounds.
- *       Always returns HTTP 200 so load balancers keep routing traffic.
+ *       Returns HTTP 200 when `status` is `healthy` (or `degraded` by default),
+ *       and HTTP 503 when `status` is `unhealthy` (or `degraded` if
+ *       `HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).
  *       The `status` field is `healthy`, `degraded`, or `unhealthy`.
  *     tags:
  *       - health
  *     responses:
  *       200:
- *         description: Health check completed
+ *         description: Service is healthy (or degraded when degraded-as-503 is disabled)
  *         content:
  *           application/json:
  *             schema:
@@ -435,6 +447,31 @@ router.get('/health', asyncHandler(async (_req: Request, res: Response) => {
  *                           description: Provider that supplied the current price (e.g. coingecko).
  *                         error:
  *                           type: string
+ *       503:
+ *         description: Service is unhealthy (critical dependency such as PostgreSQL failed) or degraded with HEALTH_DEGRADED_STATUS=503
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required:
+ *                 - status
+ *                 - timestamp
+ *                 - uptime
+ *                 - durationMs
+ *                 - services
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   enum: [unhealthy, degraded]
+ *                 timestamp:
+ *                   type: string
+ *                   format: date-time
+ *                 uptime:
+ *                   type: number
+ *                 durationMs:
+ *                   type: number
+ *                 services:
+ *                   type: object
  *
  * /health/live:
  *   get:

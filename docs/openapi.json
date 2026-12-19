@@ -2459,13 +2459,13 @@
     "/health": {
       "get": {
         "summary": "Service health check with dependency checks",
-        "description": "Checks DB, Redis, Soroban, and Oracle health with timeout bounds.\nAlways returns HTTP 200 so load balancers keep routing traffic.\nThe `status` field is `healthy`, `degraded`, or `unhealthy`.\n",
+        "description": "Checks DB, Redis, Soroban, and Oracle health with timeout bounds.\nReturns HTTP 200 when `status` is `healthy` (or `degraded` by default),\nand HTTP 503 when `status` is `unhealthy` (or `degraded` if\n`HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).\nThe `status` field is `healthy`, `degraded`, or `unhealthy`.\n",
         "tags": [
           "health"
         ],
         "responses": {
           "200": {
-            "description": "Health check completed",
+            "description": "Service is healthy (or degraded when degraded-as-503 is disabled)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2560,6 +2560,30 @@
                             "initialized": {
                               "type": "boolean"
                             },
+                            "rpc": {
+                              "type": "object",
+                              "description": "Result of an active JSON-RPC `getHealth` probe. Present only when\nthe Soroban service is initialised and the probe is enabled\n(`HEALTH_SOROBAN_RPC_PROBE`). Latency is also recorded in the\n`soroban_rpc_duration_seconds` histogram (`operation=\"health_probe\"`).\n",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "slow",
+                                    "unhealthy",
+                                    "timeout"
+                                  ]
+                                },
+                                "latencyMs": {
+                                  "type": "number"
+                                },
+                                "latestLedger": {
+                                  "type": "integer"
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              }
+                            },
                             "error": {
                               "type": "string"
                             }
@@ -2604,6 +2628,45 @@
                           }
                         }
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy (critical dependency such as PostgreSQL failed) or degraded with HEALTH_DEGRADED_STATUS=503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "timestamp",
+                    "uptime",
+                    "durationMs",
+                    "services"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unhealthy",
+                        "degraded"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "uptime": {
+                      "type": "number"
+                    },
+                    "durationMs": {
+                      "type": "number"
+                    },
+                    "services": {
+                      "type": "object"
                     }
                   }
                 }

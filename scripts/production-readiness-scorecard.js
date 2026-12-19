@@ -225,6 +225,29 @@ function metricsRouteIsProtected(metricsRoutesSource, appFactorySource) {
   );
 }
 
+/**
+ * True when the Dockerfile copies `vendor` (which contains
+ * `vendor/xelma-bindings` referenced by package.json's `file:vendor/xelma-bindings`
+ * dependency) into both the dependency/build and production runner stages.
+ */
+function dockerfileCopiesVendor(dockerfileSource) {
+  if (!dockerfileSource) return false;
+  const lines = dockerfileSource
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  const copyVendorMatches = lines.filter((line) =>
+    /^COPY\s+(?:--from=\S+\s+)?(?:\.\/)?vendor(?:\/xelma-bindings)?\s+/i.test(
+      line,
+    ),
+  );
+  // Expect vendor to be copied in both deps/build and runner stages (at least 2 COPY directives,
+  // or 1 for single-stage Dockerfiles).
+  const stageCount = lines.filter((line) => /^FROM\s+/i.test(line)).length;
+  const requiredCopies = stageCount >= 3 ? 2 : 1;
+  return copyVendorMatches.length >= requiredCopies;
+}
+
 const newChecks = [
   // ── Tests configured ──────────────────────────────────────────────
   {
@@ -344,6 +367,13 @@ const newChecks = [
     detail:
       "GET /metrics does not appear to be guarded. src/routes/metrics.routes.ts must register the scrape handler behind an auth middleware (e.g. requirePublicMetricsAuth), and every `/metrics` mount in src/app-factory.ts must serve that router. An open /metrics leaks route names, traffic volumes and process internals.",
   },
+  {
+    name: "Dockerfile copies vendor/xelma-bindings into image",
+    required: true,
+    run: () => dockerfileCopiesVendor(readFileMaybe("Dockerfile")),
+    detail:
+      "Dockerfile must COPY vendor/ (containing vendor/xelma-bindings) into dependency and production runner stages so `npm ci` resolves `file:vendor/xelma-bindings` and Soroban bindings can be imported at runtime.",
+  },
 ];
 
 checks.push(...newChecks);
@@ -409,4 +439,9 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { stripComments, hasRefreshRoute, metricsRouteIsProtected };
+module.exports = {
+  stripComments,
+  hasRefreshRoute,
+  metricsRouteIsProtected,
+  dockerfileCopiesVendor,
+};

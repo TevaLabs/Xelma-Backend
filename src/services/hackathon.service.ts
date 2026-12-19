@@ -150,9 +150,9 @@ export class HackathonService {
           asset: r.asset,
           mode: r.mode,
           status: r.status,
-          startPrice: r.startPrice,
-          poolUp: r.poolUp,
-          poolDown: r.poolDown,
+          startPrice: toNumber(r.startPrice),
+          poolUp: r.poolUp != null ? toNumber(r.poolUp) : null,
+          poolDown: r.poolDown != null ? toNumber(r.poolDown) : null,
           closesAt: r.closesAt,
         };
       }
@@ -161,8 +161,8 @@ export class HackathonService {
         asset: r.asset,
         mode: r.mode,
         status: r.status,
-        startPrice: r.startPrice,
-        totalPool: r.totalPool,
+        startPrice: toNumber(r.startPrice),
+        totalPool: r.totalPool != null ? toNumber(r.totalPool) : null,
         predictionCount: r.predictionCount,
         closesAt: r.closesAt,
       };
@@ -248,19 +248,23 @@ export class HackathonService {
         });
       }
 
+      const decimalAmount = toDecimal(amount);
+      const decimalPredictedPrice =
+        predictedPrice !== undefined ? toDecimal(predictedPrice) : undefined;
+
       await tx.mockBet.create({
         data: {
           roundId,
           address,
-          amount,
+          amount: decimalAmount,
           side,
-          predictedPrice,
+          predictedPrice: decimalPredictedPrice,
         },
       });
 
       await tx.mockLeaderboard.update({
         where: { address },
-        data: { balance: { decrement: amount } },
+        data: { balance: { decrement: toNumber(decimalAmount) } },
       });
 
       const round = await tx.mockRound.findUnique({ where: { id: roundId } });
@@ -270,14 +274,14 @@ export class HackathonService {
             where: { id: roundId },
             data:
               side === 'UP'
-                ? { poolUp: { increment: amount } }
-                : { poolDown: { increment: amount } },
+                ? { poolUp: { increment: decimalAmount } }
+                : { poolDown: { increment: decimalAmount } },
           });
         } else if (round.mode === 'precision') {
           await tx.mockRound.update({
             where: { id: roundId },
             data: {
-              totalPool: { increment: amount },
+              totalPool: { increment: decimalAmount },
               predictionCount: { increment: 1 },
             },
           });

@@ -83,7 +83,7 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     expect(mockSorobanGetHealth).toHaveBeenCalled();
   });
 
-  it('GET /health/ready reports unhealthy when database probe fails', async () => {
+  it('GET /health/ready and GET /health return 503 unhealthy when database probe fails (#1115)', async () => {
     mockQueryRaw.mockRejectedValue(new Error('connection refused'));
     const app = createHealthTestApp();
 
@@ -93,9 +93,34 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     expect(res.body.data.status).toBe('unhealthy');
     expect(res.body.data.services.database.status).toBe('unhealthy');
 
-    const legacy = await request(app).get('/health');
-    expect(legacy.status).toBe(200);
-    expect(legacy.body.data.status).toBe('unhealthy');
+    const full = await request(app).get('/health');
+    expect(full.status).toBe(503);
+    expect(full.body.data.status).toBe('unhealthy');
+    expect(full.body.data.services.database.status).toBe('unhealthy');
+  });
+
+  it('GET /health returns 200 when degraded by default and 503 when HEALTH_DEGRADED_STATUS=503 (#1115)', async () => {
+    mockCheckRedisHealth.mockResolvedValue({ status: 'degraded', durationMs: 2 });
+    const app = createHealthTestApp();
+
+    const prev = process.env.HEALTH_DEGRADED_STATUS;
+    try {
+      delete process.env.HEALTH_DEGRADED_STATUS;
+      const defaultRes = await request(app).get('/health');
+      expect(defaultRes.status).toBe(200);
+      expect(defaultRes.body.data.status).toBe('degraded');
+
+      process.env.HEALTH_DEGRADED_STATUS = '503';
+      const strictRes = await request(app).get('/health');
+      expect(strictRes.status).toBe(503);
+      expect(strictRes.body.data.status).toBe('degraded');
+    } finally {
+      if (prev === undefined) {
+        delete process.env.HEALTH_DEGRADED_STATUS;
+      } else {
+        process.env.HEALTH_DEGRADED_STATUS = prev;
+      }
+    }
   });
 });
 
