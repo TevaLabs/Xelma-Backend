@@ -242,6 +242,13 @@ export const schedulerItemsProcessedTotal = new Counter({
    registers: [metricsRegistry],
 });
 
+export const outboxReclaimedTotal = new Counter({
+   name: 'outbox_reclaimed_total',
+   help: 'Outbox PROCESSING rows reclaimed after a lease timeout',
+   labelNames: ['outcome'] as const,
+   registers: [metricsRegistry],
+});
+
 export const circuitBreakerStateChangesTotal = new Counter({
    name: 'circuit_breaker_state_changes_total',
    help: 'Total number of circuit breaker state transitions',

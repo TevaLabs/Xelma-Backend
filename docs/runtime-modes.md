@@ -107,10 +107,23 @@ cleanups.
 | `AuthChallenge` | `expiresAt` (challenge lifetime) and `RETENTION_AUTH_CHALLENGES_TTL_DAYS` (default `7`) | `expiresAt` passed **or** older than the TTL |
 | `IdempotencyKey` | Per-key `expiresAt`: 10 min default for `checkIdempotency`/`storeIdempotencyResult`, 24 h default for locks | `expiresAt` passed |
 | Chat messages / audit logs | `RETENTION_CHAT_MESSAGES_TTL_DAYS` / `RETENTION_AUDIT_LOGS_TTL_DAYS` (default `90`) | older than the TTL |
+| Outbox `PROCESSED` rows | `OUTBOX_RETENTION_DAYS` (default `7`) | `processedAt` older than the TTL (daily 03:30 cleanup) |
+| Failed-dispatch `RESOLVED` rows | `DLQ_RESOLVED_RETENTION_DAYS` (default `7`), cron `DLQ_CLEANUP_CRON` (`45 3 * * *`) | `resolvedAt` older than the TTL (daily DLQ cleanup) |
 
 Expired idempotency keys are also ignored on read, so a stale key cannot replay
 a response even before the job runs. Tests: `src/tests/retention-expiry.spec.ts`,
 `src/tests/idempotency.spec.ts`.
+
+### Outbox crash recovery
+
+Outbox dispatch claims a row as `PROCESSING` before side effects run. If the
+process dies mid-dispatch, `processOutbox()` reclaims `PROCESSING` rows whose
+`updatedAt` is older than `OUTBOX_PROCESSING_LEASE_SECONDS` (default `60`) and
+moves them back to `PENDING` (or to `FAILED` + DLQ when attempts are exhausted).
+`OUTBOX_RETRY_BACKOFF_SECONDS` (default `10`) sets the minimum delay before
+pending rows with previous attempts become eligible again.
+This makes delivery at-least-once after a crash; handlers should remain
+idempotent.
 
 ### SOROBAN_FAIL_CLOSED
 
