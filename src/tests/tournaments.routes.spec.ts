@@ -6,6 +6,7 @@ import { generateToken } from '../utils/jwt.util';
 import { UserRole } from '@prisma/client';
 
 const mockJoinTournament = jest.fn();
+const mockCreateTournament = jest.fn();
 const mockUserFindUnique = jest.fn();
 
 jest.mock('../lib/prisma', () => ({
@@ -25,6 +26,7 @@ jest.mock('../services/tournament.service', () => {
     __esModule: true,
     default: {
       joinTournament: (...args: any[]) => mockJoinTournament(...args),
+      createTournament: (...args: any[]) => mockCreateTournament(...args),
       listTournaments: (...args: any[]) => actual.default.listTournaments(...args),
       getMockById: (...args: any[]) => actual.default.getMockById(...args),
     },
@@ -114,6 +116,87 @@ describe('Tournaments Routes (Issue #412)', () => {
 
       expect(res.status).toBe(404);
       expect(res.body.message ?? res.body.error?.message).toMatch(/not found/i);
+    });
+  });
+
+  describe('POST /api/tournaments', () => {
+    const validPayload = {
+      name: 'New Year Cup',
+      description: 'A tournament created through the API',
+      mode: 'up_down',
+      entryFee: '10.50000000',
+      prizePool: '100.00000000',
+      maxParticipants: 32,
+      startTime: '2027-01-01T12:00:00.000Z',
+      endTime: '2027-01-02T12:00:00.000Z',
+      rounds: 5,
+    };
+
+    it('requires authentication before validating the body', async () => {
+      const res = await request(app).post('/api/tournaments').send(validPayload);
+
+      expect(res.status).toBe(401);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-decimal entryFee with 400 and never calls the service', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, entryFee: 'not-a-number' });
+
+      expect(res.status).toBe(400);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects too many decimal places or negative prizePool values with 400', async () => {
+      const tooPrecise = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, prizePool: '10.123456789' });
+      expect(tooPrecise.status).toBe(400);
+
+      const negative = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, prizePool: '-1' });
+      expect(negative.status).toBe(400);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects an endTime that is not after startTime', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, endTime: validPayload.startTime });
+
+      expect(res.status).toBe(400);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('accepts valid decimal money strings and forwards the normalized payload', async () => {
+      mockCreateTournament.mockResolvedValueOnce({ id: 't-new', status: 'UPCOMING' });
+
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send(validPayload);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(mockCreateTournament).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'New Year Cup',
+          description: 'A tournament created through the API',
+          mode: 'UP_DOWN',
+          entryFee: '10.50000000',
+          prizePool: '100.00000000',
+          maxParticipants: 32,
+          rounds: 5,
+          startTime: new Date('2027-01-01T12:00:00.000Z'),
+          endTime: new Date('2027-01-02T12:00:00.000Z'),
+        }),
+      );
     });
   });
 
