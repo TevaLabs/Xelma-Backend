@@ -70,12 +70,32 @@ Soroban or just record the intent **locally**.
 
 **Implementation:** `src/services/bet.service.ts` (`recordUpDownBet`, `recordPrecisionBet`)
 
-**Full-mode preflight:** On-chain mode (`BET_STUB_MODE=false` or unset) requires
-`SOROBAN_ADMIN_SECRET` and a contract id (`SOROBAN_CONTRACT_ID`, alias
-`CONTRACT_ID`) at startup. Missing either fails preflight before the server
-boots, instead of failing on the first bet. `BET_STUB_MODE=true` and hackathon
-mode (`DATA_MODE=mock`) skip these on-chain prerequisites. The production safety
-profile still enforces its stricter secret policy.
+`BET_STUB_MODE` selects the `BetService` path independently of `DATA_MODE`.
+The [startup preflight](../src/config/preflight.ts) treats `DATA_MODE=mock` as
+hackathon mode and skips the full-mode on-chain bet prerequisites. The table
+below describes bet behavior and preflight for the default `SAFETY_PROFILE=demo`.
+
+| `DATA_MODE` | `BET_STUB_MODE` | Soroban bet prerequisites* | Bet path | Preflight |
+|---|---|---|---|---|
+| `live` or unset | `true` | Present | Stub; no chain call | Passes bet prerequisites |
+| `live` or unset | `true` | Missing | Stub; no chain call | Passes bet prerequisites |
+| `live` or unset | `false` or unset | Present | On-chain | Passes bet prerequisites |
+| `live` or unset | `false` or unset | Missing | On-chain | Fails before boot |
+| `mock` | `true` | Present | Stub; no chain call | Passes; hackathon mode skips bet prerequisites |
+| `mock` | `true` | Missing | Stub; no chain call | Passes; hackathon mode skips bet prerequisites |
+| `mock` | `false` or unset | Present | On-chain if `BetService` is used | Passes; hackathon mode skips bet prerequisites |
+| `mock` | `false` or unset | Missing | On-chain if `BetService` is used | Passes; credentials may fail on first bet |
+
+*For the demo profile, on-chain bet prerequisites are
+`SOROBAN_ADMIN_SECRET` and `SOROBAN_CONTRACT_ID` (or its `CONTRACT_ID`
+alias). `SOROBAN_ORACLE_SECRET` is additionally required by the production
+safety profile. Production also rejects `BET_STUB_MODE=true` and requires
+`SOROBAN_FAIL_CLOSED=true`, regardless of `DATA_MODE`.
+
+For a demo-safe setup, explicitly use `BET_STUB_MODE=true`; `DATA_MODE=mock`
+alone does not select stub bets. The `DATA_MODE=mock` preflight skips the
+on-chain credential checks even when `BET_STUB_MODE` is false or unset, so do
+not rely on preflight alone to confirm that on-chain bets can succeed.
 
 > The active mode is logged at startup:
 > `Bet mode: STUB (no on-chain calls)` or `Bet mode: ON-CHAIN (Soroban)`.

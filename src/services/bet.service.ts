@@ -77,6 +77,7 @@ export interface RoundReconciliationReport {
 }
 
 export class BetService {
+  // DATA_MODE does not select the bet path; only BET_STUB_MODE does.
   private isStubMode(): boolean {
     return process.env.BET_STUB_MODE === 'true';
   }
