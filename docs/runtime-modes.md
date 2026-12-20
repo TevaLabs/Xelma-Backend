@@ -116,6 +116,7 @@ cleanups.
 | Chat messages / audit logs | `RETENTION_CHAT_MESSAGES_TTL_DAYS` / `RETENTION_AUDIT_LOGS_TTL_DAYS` (default `90`) | older than the TTL |
 | `MultiplayerSession` | `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` (default `30`), `RETENTION_MULTIPLAYER_SESSIONS_ENABLED` (default `true`) | `disconnectedAt` is non-null and older than the TTL (active sessions untouched) |
 | Outbox `PROCESSED` rows | `OUTBOX_RETENTION_DAYS` (default `7`) | `processedAt` older than the TTL (daily 03:30 cleanup) |
+| Outbox `FAILED` rows (post-DLQ escalation) | `OUTBOX_FAILED_RETENTION_DAYS` (default `30`) | `updatedAt` older than the TTL (same daily 03:30 cleanup); the `FailedDispatch` DLQ row is deleted separately by DLQ cleanup |
 | Failed-dispatch `RESOLVED` rows | `DLQ_RESOLVED_RETENTION_DAYS` (default `7`), cron `DLQ_CLEANUP_CRON` (`45 3 * * *`) | `resolvedAt` older than the TTL (daily DLQ cleanup) |
 
 Expired idempotency keys are also ignored on read, so a stale key cannot replay
@@ -132,6 +133,24 @@ moves them back to `PENDING` (or to `FAILED` + DLQ when attempts are exhausted).
 pending rows with previous attempts become eligible again.
 This makes delivery at-least-once after a crash; handlers should remain
 idempotent.
+
+### Scheduler locks without Redis (`REDIS_URL`, `SCHEDULER_LOCK_REQUIRED`)
+
+Every cron job in `src/services/scheduler.service.ts` runs under
+`withDistributedLock(...)` (`src/utils/distributed-lock.ts`). `REDIS_URL`
+unset is the supported single-instance local mode: it never blocks cron jobs.
+
+| `REDIS_URL` | Redis reachable | Behavior | Metric (`distributed_lock_acquisitions_total`) |
+|---|---|---|---|
+| unset (`SCHEDULER_LOCK_REQUIRED` unset/`false`) | — | **Runs** behind the in-process mutex with a warning per run. Safe only for a single replica. | `outcome="unlocked"` |
+| unset + `SCHEDULER_LOCK_REQUIRED=true` | — | **Fail-closed:** job skipped. | `outcome="unavailable"` |
+| set | yes | Normal distributed locking. | `outcome="acquired"` / `"denied"` |
+| set | no | **Fail-closed:** job skipped, error logged, no duplicate work. | `outcome="unavailable"` |
+
+The `unavailable` counter climbing means jobs are being skipped; alert on it
+(see `docs/multi-instance-deployment.md`). Tests for all three local/failure
+paths live in `src/tests/distributed-lock.spec.ts` (`Redis availability
+policy`).
 
 ### SOROBAN_FAIL_CLOSED
 

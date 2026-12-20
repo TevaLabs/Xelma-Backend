@@ -129,19 +129,33 @@ describe('DistributedLock', () => {
    });
 
    describe('Redis availability policy', () => {
-      it('fails closed when REDIS_URL is set but Redis is unreachable', async () => {
+      it('fails closed and counts the skip when REDIS_URL is set but Redis is unreachable', async () => {
          mockRedisAvailable = false;
+         const before = await metricValue(
+            'distributed_lock_acquisitions_total',
+            { lock: 'fail-closed', outcome: 'unavailable' }
+         );
          const lock = new DistributedLock('fail-closed');
 
          const result = await lock.acquire();
 
          expect(result.acquired).toBe(false);
          expect(result.error).toBe('Redis unavailable');
+         expect(
+            await metricValue('distributed_lock_acquisitions_total', {
+               lock: 'fail-closed',
+               outcome: 'unavailable',
+            })
+         ).toBe(before + 1);
       });
 
       it('runs unlocked in single-instance mode when REDIS_URL is unset', async () => {
          mockRedisAvailable = false;
          delete process.env.REDIS_URL;
+         const before = await metricValue(
+            'distributed_lock_acquisitions_total',
+            { lock: 'single-instance', outcome: 'unlocked' }
+         );
          const lock = new DistributedLock('single-instance');
 
          const result = await lock.acquire();
@@ -150,6 +164,12 @@ describe('DistributedLock', () => {
          // resolves a round at all.
          expect(result.acquired).toBe(true);
          expect(result.unlocked).toBe(true);
+         expect(
+            await metricValue('distributed_lock_acquisitions_total', {
+               lock: 'single-instance',
+               outcome: 'unlocked',
+            })
+         ).toBe(before + 1);
 
          await lock.release();
       });
@@ -158,9 +178,19 @@ describe('DistributedLock', () => {
          mockRedisAvailable = false;
          delete process.env.REDIS_URL;
          process.env.SCHEDULER_LOCK_REQUIRED = 'true';
+         const before = await metricValue(
+            'distributed_lock_acquisitions_total',
+            { lock: 'lock-required', outcome: 'unavailable' }
+         );
          const lock = new DistributedLock('lock-required');
 
          expect((await lock.acquire()).acquired).toBe(false);
+         expect(
+            await metricValue('distributed_lock_acquisitions_total', {
+               lock: 'lock-required',
+               outcome: 'unavailable',
+            })
+         ).toBe(before + 1);
       });
    });
 

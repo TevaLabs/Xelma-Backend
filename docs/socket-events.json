@@ -1,0 +1,103 @@
+{
+  "version": "1.0.0",
+  "direction": "server-to-client",
+  "source": "src/types/socket-events.ts",
+  "description": "Machine-readable catalog of Socket.IO server-to-client events. Checked against the ServerToClientEvents interface by `npm run check:socket-catalog`. Human-readable contract: src/docs/websocket.md.",
+  "events": [
+    {
+      "name": "server:hello",
+      "payload": "ServerHelloPayload",
+      "description": "Sent on connect with the socket id, heartbeat timing, and whether the handshake was authenticated."
+    },
+    {
+      "name": "auth:error",
+      "payload": "AuthErrorPayload",
+      "description": "Handshake or token failed authentication; emitted before the socket is disconnected."
+    },
+    {
+      "name": "room:joined",
+      "payload": "RoomEventPayload",
+      "description": "Confirms the socket joined a room."
+    },
+    {
+      "name": "room:left",
+      "payload": "RoomEventPayload",
+      "description": "Confirms the socket left a room."
+    },
+    {
+      "name": "session:resume",
+      "payload": "ResumePayload",
+      "description": "Sent after reconnect with the rooms the session had joined and any stored session metadata."
+    },
+    {
+      "name": "error",
+      "payload": "GenericErrorPayload",
+      "description": "Generic error notification when a socket action cannot be processed."
+    },
+    {
+      "name": "round:started",
+      "payload": "RoundStartedPayload",
+      "description": "A new prediction round has started."
+    },
+    {
+      "name": "prediction:placed",
+      "payload": "PredictionPlacedPayload",
+      "description": "A prediction was placed on a round."
+    },
+    {
+      "name": "bet:accepted",
+      "payload": "BetAcceptedPayload",
+      "description": "A bet was accepted (stub or on-chain submission state)."
+    },
+    {
+      "name": "bet:confirmed",
+      "payload": "BetConfirmedPayload",
+      "description": "A bet was confirmed on-chain with its transaction hash."
+    },
+    {
+      "name": "bet:resolved",
+      "payload": "BetResolvedPayload",
+      "description": "A bet was settled; includes win/loss and payout."
+    },
+    {
+      "name": "bet:failed",
+      "payload": "BetFailedPayload",
+      "description": "A bet submission or confirmation failed; includes the failure reason."
+    },
+    {
+      "name": "round:resolved",
+      "payload": "RoundResolvedPayload",
+      "description": "A round was resolved with entry/exit price and winner counts."
+    },
+    {
+      "name": "price:update",
+      "payload": "PriceUpdatePayload",
+      "description": "XLM price tick on the camelCase channel."
+    },
+    {
+      "name": "price_update",
+      "payload": "PriceUpdatePayload",
+      "description": "XLM price tick on the legacy snake_case channel; same payload as price:update."
+    },
+    {
+      "name": "chat:message",
+      "payload": "ChatMessage",
+      "description": "A new message was posted to the global chat room."
+    },
+    {
+      "name": "notification:new",
+      "payload": "NotificationNewPayload",
+      "description": "A new notification was created for the user."
+    },
+    {
+      "name": "notification:unread-count",
+      "payload": "UnreadCountPayload",
+      "description": "The user's unread notification count changed."
+    },
+    {
+      "name": "round_update",
+      "payload": "RoundUpdatePayload",
+      "description": "Round state update (status, pools, timing, prices) broadcast to round rooms."
+    }
+  ]
+}

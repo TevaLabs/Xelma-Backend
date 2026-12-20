@@ -550,7 +550,7 @@ betAccepted: async (payload) => {
    }
 
    /**
-    * Delete old PROCESSED outbox rows.
+    * Delete old PROCESSED and FAILED outbox rows.
     * @visibleForTesting
     */
    async cleanupOutbox(): Promise<void> {
@@ -566,7 +566,7 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
           lock.assertHeld();
           const count = await outboxService.cleanupProcessed();
           if (count > 0) {
-             logger.info(`Outbox cleanup: removed ${count} processed event(s)`);
+             logger.info(`Outbox cleanup: removed ${count} overdue event(s)`);
           }
        } catch (error) {
           if (isLockLostError(error)) {
