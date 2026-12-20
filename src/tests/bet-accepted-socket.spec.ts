@@ -221,13 +221,33 @@ describe("bet:accepted delivery (#376)", () => {
         "bet:accepted",
         expect.objectContaining({
           address: VALID_ADDRESS,
-          amount: "25",
+          amount: "25.00000000",
           side: "UP",
           mode: "UP_DOWN",
           state: "stub",
           roundId: "btc-updown-live",
         }),
       );
+    });
+
+    it("preserves high-precision decimal string amounts without float loss (#1128)", () => {
+      websocketService.emitBetAccepted({
+        roundId: "btc-updown-live",
+        address: VALID_ADDRESS,
+        amount: "1234567890.12345678",
+        side: "UP",
+        mode: "UP_DOWN",
+        state: "accepted",
+      });
+
+      expect(emitMock).toHaveBeenCalledWith(
+        "bet:accepted",
+        expect.objectContaining({
+          amount: "1234567890.12345678",
+        }),
+      );
+      const emittedPayload = emitMock.mock.calls[0]?.[1] as { amount: unknown };
+      expect(typeof emittedPayload.amount).toBe("string");
     });
 
     it("broadcasts only to the round room when no round is bound", () => {

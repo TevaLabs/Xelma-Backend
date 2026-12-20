@@ -1,5 +1,6 @@
 import { DispatchChannel } from '@prisma/client';
 import logger from '../utils/logger';
+import { toDecimalString } from '../utils/decimal.util';
 import deadLetterQueueService from './dead-letter-queue.service';
 import { websocketEmitsTotal } from '../metrics/application.metrics';
 import config from '../config';
@@ -179,20 +180,24 @@ export class WebSocketService {
    * the hackathon entrypoint (`initWebSocket` → same service).
    */
   emitBetAccepted(payload: BetAcceptedPayload): void {
+    const normalizedPayload: BetAcceptedPayload = {
+      ...payload,
+      amount: toDecimalString(payload.amount) ?? String(payload.amount),
+    };
     this.safeEmit({
       room: 'round',
       event: WebSocketEvents.BetAccepted,
-      payload,
+      payload: normalizedPayload,
     });
-    if (payload.roundId) {
+    if (normalizedPayload.roundId) {
       this.safeEmit({
-        room: `round:${payload.roundId}`,
+        room: `round:${normalizedPayload.roundId}`,
         event: WebSocketEvents.BetAccepted,
-        payload,
+        payload: normalizedPayload,
       });
     }
     logger.info(
-      `Emitted bet:accepted for address=${payload.address} mode=${payload.mode} state=${payload.state}`,
+      `Emitted bet:accepted for address=${normalizedPayload.address} mode=${normalizedPayload.mode} state=${normalizedPayload.state}`,
     );
   }
 
