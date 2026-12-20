@@ -130,6 +130,13 @@ make sure it is created there — not at the repository root.
 The pull request template is applied automatically to new PRs from
 [.github/pull_request_template.md](.github/pull_request_template.md).
 
+## Error responses
+
+The envelope returned by the central error handler is published as a JSON Schema in
+[`docs/error-response.schema.json`](docs/error-response.schema.json). Update the
+schema when you change the handler. Some middleware (authentication, rate limiting)
+still writes its own shorter error body, which the schema does not describe.
+
 ## Runtime modes
 
 Before opening a PR, verify your change works under the appropriate runtime
