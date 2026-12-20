@@ -283,7 +283,7 @@ Emitted **once** after `BetService` successfully records a stub bet or places an
 socket.on("bet:accepted", (payload: {
   roundId?: string;
   address: string;
-  amount: number;
+  amount: string;            // fixed-scale decimal string (8 decimals, e.g. "25.00000000")
   side?: "UP" | "DOWN";      // UP_DOWN only
   mode: "UP_DOWN" | "PRECISION";
   state: string;             // e.g. "stub" | "on-chain-success"

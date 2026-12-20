@@ -45,10 +45,11 @@ export interface PredictionPlacedPayload {
   priceRange: unknown;
 }
 
-/** Payload for live bet acceptance broadcasts (Issue #376). */
+/** Payload for live bet acceptance broadcasts (Issue #376, #1128). */
 export interface BetAcceptedPayload {
   roundId?: string;
   address: string;
+  /** Fixed-scale decimal string (8 decimals) matching the stored Decimal(20,8) stake. */
   amount: string;
   side?: 'UP' | 'DOWN';
   mode: 'UP_DOWN' | 'PRECISION';
