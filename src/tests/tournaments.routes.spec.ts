@@ -6,6 +6,7 @@ import { generateToken } from '../utils/jwt.util';
 import { UserRole } from '@prisma/client';
 
 const mockJoinTournament = jest.fn();
+const mockCreateTournament = jest.fn();
 const mockUserFindUnique = jest.fn();
 
 jest.mock('../lib/prisma', () => ({
@@ -25,6 +26,7 @@ jest.mock('../services/tournament.service', () => {
     __esModule: true,
     default: {
       joinTournament: (...args: any[]) => mockJoinTournament(...args),
+      createTournament: (...args: any[]) => mockCreateTournament(...args),
       listTournaments: (...args: any[]) => actual.default.listTournaments(...args),
       getMockById: (...args: any[]) => actual.default.getMockById(...args),
     },
@@ -114,6 +116,70 @@ describe('Tournaments Routes (Issue #412)', () => {
 
       expect(res.status).toBe(404);
       expect(res.body.message ?? res.body.error?.message).toMatch(/not found/i);
+    });
+  });
+
+  describe('POST /api/tournaments', () => {
+    const validPayload = {
+      name: 'Weekend Cup',
+      description: 'A test tournament',
+      mode: 'UP_DOWN',
+      entryFee: '10.5',
+      prizePool: '100.00000000',
+      maxParticipants: 10,
+      startTime: '2026-06-25T10:00:00Z',
+      endTime: '2026-06-26T10:00:00Z',
+      rounds: 5,
+    };
+
+    beforeEach(() => {
+      mockCreateTournament.mockResolvedValue({ id: 't-new', ...validPayload });
+    });
+
+    it('requires authentication', async () => {
+      const res = await request(app).post('/api/tournaments').send(validPayload);
+
+      expect(res.status).toBe(401);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-decimal entryFee with 400', async () => {
+      for (const badEntryFee of ['abc', '-5', '1.123456789', 10]) {
+        const res = await request(app)
+          .post('/api/tournaments')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ ...validPayload, entryFee: badEntryFee });
+
+        expect(res.status).toBe(400);
+      }
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-decimal prizePool with 400', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, prizePool: 'not-a-number' });
+
+      expect(res.status).toBe(400);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('accepts valid decimal monetary strings', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send(validPayload);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(mockCreateTournament).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entryFee: '10.5',
+          prizePool: '100.00000000',
+          name: 'Weekend Cup',
+        }),
+      );
     });
   });
 
