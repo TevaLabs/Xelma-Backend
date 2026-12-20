@@ -1019,6 +1019,7 @@ At minimum, migration PRs should include:
 | `npm run test:watch` | Run tests in watch mode |
 | `npm run test:load` | Run repeatable load baselines for prediction throughput and websocket fanout (#21) |
 | `npm run ci` | Run lint, build, unit coverage, and integration tests |
+| `node scripts/smoke-test.js` | Check the deployed notifications unread-count endpoint (`API_BASE_URL`, optional `SMOKE_TOKEN`) |
 | `npm run prisma:generate` | Generate Prisma client |
 | `npm run prisma:migrate` | Run database migrations |
 | `npm run prisma:migrate:deploy` | Apply committed migrations without creating new migration files |
@@ -1772,6 +1773,28 @@ The deployment workflow calls CI as a prerequisite (reusable workflow) and only 
 #### Manual Deployment
 
 Both environments can be deployed manually via **Actions > Deploy > Run workflow**, selecting the target environment from the dropdown.
+
+#### Deployment Smoke Check
+
+After deployment, verify the notifications unread-count endpoint with:
+
+```bash
+API_BASE_URL=https://staging.xelma.io node scripts/smoke-test.js
+```
+
+`API_BASE_URL` is optional and defaults to `http://localhost:3000`. Without
+credentials, the smoke check expects
+`GET /api/notifications/unread-count` to return `401`; this confirms the route
+is mounted and protected without requiring a secret. To also verify the
+authenticated response shape, provide a valid bearer JWT for an existing user
+as `SMOKE_TOKEN`:
+
+```bash
+API_BASE_URL=https://staging.xelma.io SMOKE_TOKEN="$SMOKE_TOKEN" node scripts/smoke-test.js
+```
+
+The authenticated check requires the token's user to exist in the target
+environment. `SMOKE_TOKEN` is optional and is not required by CI.
 
 ### Environment Configuration
 
