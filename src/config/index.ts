@@ -1,11 +1,15 @@
 import dotenv from "dotenv";
 import { createValidator, ConfigValidationError } from "./validation";
+import { resolveSorobanEnvVars } from "./env";
+import logger from "../utils/logger";
 
 dotenv.config();
 
 // ---------------------------------------------------------------------------
 // Type definitions
 // ---------------------------------------------------------------------------
+
+export type SafetyProfile = "production" | "demo";
 
 export interface AppConfig {
   port: number;
@@ -14,6 +18,20 @@ export interface AppConfig {
   logLevel: string;
   apiOnly: boolean;
   roundsMockMode: boolean;
+  dataMode: "mock" | "live";
+  dataStore: "memory" | "postgres";
+  enableSimulation: boolean;
+  enableMultiplayerSocial: boolean;
+  metricsScrapeToken: string;
+  /** Lightweight Socket.IO without Prisma chat/session (hackathon demos). */
+  socketDemoMode: boolean;
+  /**
+   * Safety profile controlling money-path guardrails.
+   * "production" — fail-closed: BET_STUB_MODE forbidden, Soroban secrets required.
+   * "demo"       — fail-open: stub mode allowed, secrets optional.
+   */
+  safetyProfile: SafetyProfile;
+  apiSunsetDate: string;
 }
 
 export interface JwtConfig {
@@ -36,6 +54,18 @@ export interface SorobanConfig {
   rpcUrl: string;
   adminSecret: string;
   oracleSecret: string;
+  /**
+   * When true, money paths (bet/resolve) abort if Soroban chain verification
+   * fails. When false (default), demos may proceed with DB-only fallback.
+   * Production should set SOROBAN_FAIL_CLOSED=true.
+   */
+  failClosed: boolean;
+  /** Consecutive RPC failures before the Soroban circuit breaker opens. */
+  breakerFailureThreshold: number;
+  /** How long the Soroban circuit breaker stays open before a half-open probe. */
+  breakerOpenBackoffMs: number;
+  /** Max concurrent Soroban RPC calls; extras are rejected with 503. */
+  moneyPathMaxInFlight: number;
 }
 
 export interface SchedulerConfig {
@@ -58,6 +88,8 @@ export interface OracleConfig {
   requestTimeoutMs: number;
   maxRetries: number;
   stalenessThresholdMs: number;
+  coinGeckoUrl: string;
+  coinCapUrl: string;
 }
 
 export interface Config {
@@ -79,6 +111,13 @@ function buildConfig(): Config {
   const v = createValidator();
   const env = process.env;
 
+  const safetyProfile: SafetyProfile = v.oneOf(
+    env.SAFETY_PROFILE,
+    "SAFETY_PROFILE",
+    ["production", "demo"] as const,
+    "demo",
+  );
+
   const app: AppConfig = {
     port: v.port(env.PORT, "PORT", 3000),
     nodeEnv: v.oneOf(
@@ -96,6 +135,25 @@ function buildConfig(): Config {
     ),
     apiOnly: v.boolean(env.API_ONLY, false),
     roundsMockMode: v.boolean(env.ROUNDS_MOCK_MODE, false),
+    dataMode: v.oneOf(env.DATA_MODE, "DATA_MODE", ["mock", "live"] as const, "live"),
+    dataStore: v.oneOf(
+      env.DATA_STORE ?? (env.DATA_MODE === "mock" ? "memory" : undefined),
+      "DATA_STORE",
+      ["memory", "postgres"] as const,
+      "postgres",
+    ),
+    enableSimulation: v.boolean(env.ENABLE_SIMULATION, false),
+    enableMultiplayerSocial: v.boolean(env.ENABLE_MULTIPLAYER_SOCIAL, true),
+    metricsScrapeToken: v.optional(env.METRICS_SCRAPE_TOKEN ?? env.METRICS_BEARER_TOKEN, ""),
+    socketDemoMode: v.boolean(
+      env.SOCKET_DEMO_MODE ??
+        (env.DATA_STORE === "memory" || env.DATA_MODE === "mock"
+          ? "true"
+          : undefined),
+      false,
+    ),
+    safetyProfile,
+    apiSunsetDate: v.optional(env.API_SUNSET_DATE, "Sat, 01 Jan 2027 00:00:00 GMT"),
   };
 
   const jwt: JwtConfig = {
@@ -103,8 +161,12 @@ function buildConfig(): Config {
     expiry: v.optional(env.JWT_EXPIRY, "7d"),
   };
 
+  const isMockMode = env.DATA_MODE === "mock";
+
   const database: DatabaseConfig = {
-    url: v.required(env.DATABASE_URL, "DATABASE_URL"),
+    url: isMockMode
+      ? v.optional(env.DATABASE_URL, "postgresql://mock:mock@localhost:5432/mock")
+      : v.required(env.DATABASE_URL, "DATABASE_URL"),
     connectionLimit: v.positiveInt(env.DB_CONNECTION_LIMIT, "DB_CONNECTION_LIMIT", 10),
     poolTimeoutSeconds: v.positiveInt(
       env.DB_POOL_TIMEOUT_SECONDS,
@@ -127,50 +189,73 @@ function buildConfig(): Config {
 
   // Merge pool/timeout settings into the connection string as Prisma/pg expects.
   // If DATABASE_URL already includes any of these params, explicit env vars win.
-  try {
-    const url = new URL(database.url);
+  // Skip URL merging in mock mode when no real database is used.
+  if (!isMockMode || env.DATABASE_URL) {
+    try {
+      const url = new URL(database.url);
 
-    const setParam = (key: string, value: string) => {
-      url.searchParams.set(key, value);
-    };
+      const setParam = (key: string, value: string) => {
+        url.searchParams.set(key, value);
+      };
 
-    setParam("connection_limit", String(database.connectionLimit));
-    setParam("pool_timeout", String(database.poolTimeoutSeconds));
-    setParam("connect_timeout", String(database.connectTimeoutSeconds));
-    if (database.statementTimeoutMs > 0) {
-      setParam("statement_timeout", String(database.statementTimeoutMs));
-    } else {
-      url.searchParams.delete("statement_timeout");
+      setParam("connection_limit", String(database.connectionLimit));
+      setParam("pool_timeout", String(database.poolTimeoutSeconds));
+      setParam("connect_timeout", String(database.connectTimeoutSeconds));
+      if (database.statementTimeoutMs > 0) {
+        setParam("statement_timeout", String(database.statementTimeoutMs));
+      } else {
+        url.searchParams.delete("statement_timeout");
+      }
+      if (database.pgbouncer) {
+        setParam("pgbouncer", "true");
+      } else {
+        url.searchParams.delete("pgbouncer");
+      }
+
+      database.url = url.toString();
+    } catch {
+      // Keep existing validator behavior: DATABASE_URL required but not strongly URL-validated here.
+      // Prisma will surface a clear error if the URL is malformed.
     }
-    if (database.pgbouncer) {
-      setParam("pgbouncer", "true");
-    } else {
-      url.searchParams.delete("pgbouncer");
-    }
-
-    database.url = url.toString();
-  } catch {
-    // Keep existing validator behavior: DATABASE_URL required but not strongly URL-validated here.
-    // Prisma will surface a clear error if the URL is malformed.
   }
 
+  // Prefer SOROBAN_* canonically; accept CONTRACT_ID / STELLAR_RPC_URL aliases (#404).
+  const sorobanEnv = resolveSorobanEnvVars(env);
+
   const sorobanNetwork = v.oneOf(
-    env.SOROBAN_NETWORK,
+    sorobanEnv.network,
     "SOROBAN_NETWORK",
     ["testnet", "mainnet"] as const,
     "testnet",
   );
 
   const soroban: SorobanConfig = {
-    contractId: v.optional(env.SOROBAN_CONTRACT_ID, ""),
+    contractId: v.optional(sorobanEnv.contractId.value, ""),
     network: sorobanNetwork,
     rpcUrl: v.url(
-      env.SOROBAN_RPC_URL,
-      "SOROBAN_RPC_URL",
+      sorobanEnv.rpcUrl.value,
+      sorobanEnv.rpcUrl.source ?? "SOROBAN_RPC_URL",
       "https://soroban-testnet.stellar.org",
     ),
-    adminSecret: v.optional(env.SOROBAN_ADMIN_SECRET, ""),
-    oracleSecret: v.optional(env.SOROBAN_ORACLE_SECRET, ""),
+    adminSecret: v.optional(sorobanEnv.adminSecret, ""),
+    oracleSecret: v.optional(sorobanEnv.oracleSecret, ""),
+    // Default fail-open for local/demo; production should set true.
+    failClosed: v.boolean(env.SOROBAN_FAIL_CLOSED, false),
+    breakerFailureThreshold: v.positiveInt(
+      env.SOROBAN_BREAKER_FAILURE_THRESHOLD,
+      "SOROBAN_BREAKER_FAILURE_THRESHOLD",
+      3,
+    ),
+    breakerOpenBackoffMs: v.positiveInt(
+      env.SOROBAN_BREAKER_OPEN_BACKOFF_MS,
+      "SOROBAN_BREAKER_OPEN_BACKOFF_MS",
+      30_000,
+    ),
+    moneyPathMaxInFlight: v.positiveInt(
+      env.SOROBAN_MONEY_PATH_MAX_IN_FLIGHT,
+      "SOROBAN_MONEY_PATH_MAX_IN_FLIGHT",
+      8,
+    ),
   };
 
   const scheduler: SchedulerConfig = {
@@ -223,7 +308,25 @@ function buildConfig(): Config {
       "ORACLE_STALENESS_THRESHOLD_MS",
       60000,
     ),
+    coinGeckoUrl: v.optional(
+      env.COINGECKO_API_URL,
+      "https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd",
+    ),
+    coinCapUrl: v.optional(
+      env.COINCAP_API_URL,
+      "https://api.coincap.io/v2/assets/stellar",
+    ),
   };
+
+  // Cross-field invariant (#229): the staleness threshold must exceed the
+  // polling interval, otherwise a freshly-fetched price is immediately
+  // classified as stale and round resolution would never run.
+  v.assert(
+    oracle.stalenessThresholdMs > oracle.pollingIntervalMs,
+    `ORACLE_STALENESS_THRESHOLD_MS (${oracle.stalenessThresholdMs}) must be greater than ` +
+      `ORACLE_POLLING_INTERVAL_MS (${oracle.pollingIntervalMs}); otherwise the price is ` +
+      `considered stale immediately after every poll.`,
+  );
 
   // Fail fast — surface every invalid field at once
   v.throwIfErrors();
@@ -248,7 +351,9 @@ try {
     const isTestEnv =
       process.env.NODE_ENV === "test" || Boolean(process.env.JEST_WORKER_ID);
     if (!isTestEnv) {
-      console.error(`\n${err.message}\n`);
+      logger.error("Config validation failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
       process.exit(1);
     }
     throw err;

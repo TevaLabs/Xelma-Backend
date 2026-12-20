@@ -1,9 +1,13 @@
 import sorobanService from './soroban.service';
+import priceOracle from './oracle';
 import logger from '../utils/logger';
 import educationTipService from './education-tip.service';
+import websocketService from './websocket.service';
+import betService from './bet.service';
+import roundLifecycleService from './round-lifecycle.service';
 import { prisma } from '../lib/prisma';
-import { invalidateNamespace } from '../lib/redis';
-import { OutboxEventType } from '@prisma/client';
+import { invalidateNamespace, invalidateLeaderboardSortedSet } from '../lib/redis';
+import { OutboxEventType, BetStatus } from '@prisma/client';
 import {
    toDecimal,
    toNumber,
@@ -14,7 +18,7 @@ import {
    decFixed,
 } from '../utils/decimal.util';
 import { Decimal } from '@prisma/client/runtime/library';
-import { ValidationError } from '../utils/errors';
+import { ExternalServiceError, ValidationError } from '../utils/errors';
 import {
    RoundLifecycleOutcome,
    RoundPriceRange,
@@ -24,7 +28,13 @@ import {
    parseRoundPriceRanges,
    validateUserPriceRange,
 } from '../utils/price-range.util';
-import { roundsResolvedTotal } from '../metrics/application.metrics';
+import { calculatePayout } from '../utils/payout.util';
+import {
+   roundsResolvedTotal,
+   roundsResolveDelayedTotal,
+   roundResolutionStalenessSeconds,
+   oracleResolveBlockedTotal,
+} from '../metrics/application.metrics';
 
 function isValidRange(range: any): range is RoundPriceRange {
    return (
@@ -37,6 +47,94 @@ function isValidRange(range: any): range is RoundPriceRange {
 
 export class ResolutionService {
    /**
+    * Make late resolution observable (Issue #976).
+    *
+    * Called once per round observation, before the status checks, so an
+    * ACTIVE round that is stuck past its endTime is recorded on every
+    * auto-resolve sweep even though `resolveRound` returns NO_OP for it.
+    * Final rounds are ignored: they are no longer overdue. A malformed or
+    * missing endTime is ignored rather than publishing a bogus metric.
+    */
+   private recordResolutionLateness(
+      round: {
+         id?: string;
+         mode?: string;
+         status?: string;
+         endTime?: Date | string | number | null;
+      },
+      now: Date = new Date()
+   ): void {
+      if (
+         !round ||
+         round.status === 'RESOLVED' ||
+         round.status === 'CANCELLED'
+      ) {
+         return;
+      }
+
+      const endTimeMs =
+         round.endTime instanceof Date
+            ? round.endTime.getTime()
+            : round.endTime != null
+               ? new Date(round.endTime).getTime()
+               : NaN;
+
+      if (!Number.isFinite(endTimeMs)) {
+         return;
+      }
+
+      const delaySeconds = (now.getTime() - endTimeMs) / 1000;
+      if (delaySeconds <= 0) {
+         return;
+      }
+
+      const mode = round.mode || 'UNKNOWN';
+      roundsResolveDelayedTotal.inc({ mode });
+      roundResolutionStalenessSeconds.set({ mode }, delaySeconds);
+      logger.debug('[ResolutionService] Unresolved round past endTime', {
+         roundId: round.id,
+         mode,
+         delaySeconds,
+      });
+   }
+
+   /**
+    * Central settlement safety guard (#229).
+    *
+    * Refuses to settle a round while this process's price feed is known to
+    * be stale, protecting BOTH the automated resolve loop and the manual
+    * oracle/admin POST /rounds/:id/resolve path from settling against a
+    * frozen or broken upstream.
+    *
+    * The guard is intentionally scoped to processes that actually poll the
+    * oracle (`isRunning()`): an API-only HTTP process — or the test
+    * environment — does not track price freshness and therefore cannot and
+    * must not assess staleness here. In those processes the background
+    * worker that owns polling is the one enforcing the guard.
+    */
+   private assertOraclePriceFresh(roundId: string): void {
+      if (!priceOracle.isRunning()) {
+         return;
+      }
+      if (priceOracle.isStale()) {
+         oracleResolveBlockedTotal.inc({ reason: 'stale_price' });
+         logger.error(
+            '[ResolutionService] Refusing to resolve — oracle price is stale',
+            {
+               roundId,
+               lastUpdatedAt:
+                  priceOracle.getLastUpdatedAt()?.toISOString() ?? null,
+               stalenessSeconds: priceOracle.getStalenessSeconds(),
+               thresholdMs: priceOracle.getStalenessThresholdMs(),
+            }
+         );
+         throw new ExternalServiceError(
+            'Cannot resolve round: oracle price data is stale'
+         );
+      }
+   }
+
+   /**
     * Resolves a round with the final price
     * Uses transactional semantics to prevent race conditions and duplicate payouts
     */
@@ -45,11 +143,17 @@ export class ResolutionService {
       finalPrice: number | string | Decimal
    ): Promise<any> {
       try {
+         // Settlement safety: never resolve against a stale price feed.
+         this.assertOraclePriceFresh(roundId);
+
          // Get round outside transaction for initial checks
          const round = await prisma.round.findUnique({
             where: { id: roundId },
             include: {
                predictions: {
+                  where: {
+                     chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+                  },
                   include: {
                      user: true,
                   },
@@ -61,6 +165,10 @@ export class ResolutionService {
             return { outcome: RoundLifecycleOutcome.NO_OP };
          }
 
+         // Observe overdue rounds here, before any status short-circuit, so
+         // stuck ACTIVE rounds are visible even when they cannot be settled.
+         this.recordResolutionLateness(round);
+
          if (round.status === 'RESOLVED') {
             return {
                outcome: RoundLifecycleOutcome.ALREADY_RESOLVED,
@@ -71,7 +179,10 @@ export class ResolutionService {
             };
          }
 
-         if (round.status !== 'LOCKED' && round.status !== 'ACTIVE') {
+         // Only LOCKED rounds settle. An ACTIVE (open) round is ineligible:
+         // it must be locked by the scheduler first. This mirrors the lifecycle
+         // state machine (ACTIVE -> RESOLVED is illegal) without throwing.
+         if (round.status !== 'LOCKED') {
             return { outcome: RoundLifecycleOutcome.NO_OP };
          }
 
@@ -85,6 +196,9 @@ export class ResolutionService {
                where: { id: roundId },
                include: {
                   predictions: {
+                     where: {
+                        chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+                     },
                      include: {
                         user: true,
                      },
@@ -105,7 +219,8 @@ export class ResolutionService {
                };
             }
 
-            if (txRound.status !== 'LOCKED' && txRound.status !== 'ACTIVE') {
+            // Mirror the outside-transaction guard: only LOCKED rounds settle.
+            if (txRound.status !== 'LOCKED') {
                return { outcome: RoundLifecycleOutcome.NO_OP };
             }
 
@@ -116,19 +231,27 @@ export class ResolutionService {
                await this.resolveLegendsRound(txRound, finalPriceDec, tx);
             }
 
-            // Update round status and persist resolvedAt (atomic with all payout updates)
+            // Update round status and persist resolvedAt (atomic with all
+            // payout updates). The status write goes through the lifecycle
+            // state machine so only the legal LOCKED -> RESOLVED edge can settle
+            // the round; anything else throws instead of corrupting state.
             const resolvedAt = new Date();
-            const updatedRound = await tx.round.update({
-               where: { id: roundId },
-               data: {
-                  status: 'RESOLVED',
-                  endPrice: toNumber(finalPriceDec),
-                  resolvedAt,
+            const lifecycleRound = await roundLifecycleService.transitionRound(
+               roundId,
+               'RESOLVED',
+               {
+                  tx,
+                  data: {
+                     endPrice: toNumber(finalPriceDec),
+                     resolvedAt,
+                  },
                },
-               include: {
-                  predictions: true,
-               },
-            });
+               false, // do not websocket-emit here (done below after commit)
+            );
+            const updatedRound = {
+               ...lifecycleRound,
+               predictions: txRound.predictions,
+            } as any;
 
             logger.info(
                `Round resolved: ${roundId}, finalPrice=${finalPriceDec.toFixed(8)}`
@@ -146,6 +269,7 @@ export class ResolutionService {
 
          if (result?.outcome === RoundLifecycleOutcome.UPDATED && result.round) {
             roundsResolvedTotal.inc({ mode: result.round.mode });
+            websocketService.emitRoundResolved(result.round);
          }
 
          // Generate educational tip outside transaction (non-critical)
@@ -191,13 +315,18 @@ export class ResolutionService {
       const db = tx || prisma;
 
       // Call Soroban contract to resolve
-      // Note: This is called BEFORE DB updates. If it fails, transaction rolls back.
-      // If it succeeds but DB update fails, we have a compensating transaction via retry.
-      await sorobanService.resolveRound(
-         finalPrice,
-         0,
-         BigInt(Math.floor(Date.now() / 1000))
-      );
+      // Note: This is called BEFORE DB updates. If it fails under fail-closed,
+      // the error propagates and the transaction rolls back. Under fail-open,
+      // settlement continues with database-only updates.
+      try {
+         await sorobanService.resolveRound(
+            finalPrice,
+            0,
+            BigInt(Math.floor(Date.now() / 1000))
+         );
+      } catch (e) {
+         sorobanService.applyMoneyPathFailure('resolveRound', e);
+      }
 
       const startPriceDec = toDecimal(round.startPrice);
       const priceWentUp = finalPrice.gt(startPriceDec);
@@ -206,33 +335,46 @@ export class ResolutionService {
 
       const winningSide = priceWentUp ? 'UP' : priceWentDown ? 'DOWN' : null;
 
-      if (priceUnchanged) {
-         // Refund everyone
-         for (const prediction of round.predictions) {
-            const refundAmount = toDecimal(prediction.amount);
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: null,
-                  payout: toNumber(refundAmount),
-               },
-            });
+if (priceUnchanged) {
+          // Refund everyone
+          for (const prediction of round.predictions) {
+             const refundAmount = toDecimal(prediction.amount);
+             await db.prediction.update({
+                where: { id: prediction.id },
+                data: {
+                   won: null,
+                   payout: toNumber(refundAmount),
+                },
+             });
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  virtualBalance: {
-                     increment: toNumber(refundAmount),
-                  },
-               },
-            });
-         }
+             await db.user.update({
+                where: { id: prediction.userId },
+                data: {
+                   virtualBalance: {
+                      increment: toNumber(refundAmount),
+                   },
+                },
+             });
 
-         logger.info(
-            `Round ${round.id}: Price unchanged, refunded all predictions`
-         );
-         return;
-      }
+             // Resolve the corresponding bet as refund (won = null)
+             const bet = await db.bet.findFirst({
+                where: {
+                   userId: prediction.userId,
+                   roundId: round.id,
+                   status: BetStatus.CONFIRMED,
+                },
+             });
+
+             if (bet) {
+                await betService.resolveBet(bet.id, false, toNumber(refundAmount));
+             }
+          }
+
+          logger.info(
+             `Round ${round.id}: Price unchanged, refunded all predictions`
+          );
+          return;
+       }
 
       // Calculate payouts for winners (decimal-safe)
       const winningPool = toDecimal(
@@ -247,128 +389,88 @@ export class ResolutionService {
          return;
       }
 
-      for (const prediction of round.predictions) {
-         if (prediction.side === winningSide) {
-            // Winner: gets bet back + proportional share of losing pool (decimal-safe)
-            const predAmount = toDecimal(prediction.amount);
-            const share = decMul(decDiv(predAmount, winningPool), losingPool);
-            const payout = decAdd(predAmount, share);
+for (const prediction of round.predictions) {
+          const won = prediction.side === winningSide;
+          const predAmount = toDecimal(prediction.amount);
+          const payout = won ? calculatePayout(predAmount, winningPool, losingPool) : toDecimal(0);
 
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: true,
-                  payout: toNumber(payout),
-               },
-            });
+          await db.prediction.update({
+             where: { id: prediction.id },
+             data: {
+                won,
+                payout: toNumber(payout),
+             },
+          });
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  virtualBalance: {
-                     increment: toNumber(payout),
-                  },
-                  wins: {
-                     increment: 1,
-                  },
-                  streak: {
-                     increment: 1,
-                  },
-               },
-            });
+          await db.user.update({
+             where: { id: prediction.userId },
+             data: {
+                virtualBalance: {
+                   increment: toNumber(payout),
+                },
+                wins: {
+                   increment: won ? 1 : 0,
+                },
+                streak: won ? { increment: 1 } : 0,
+             },
+          });
 
-            // Write WIN notification outbox event atomically with the payout.
-            // The outbox poller will dispatch the notification and websocket
-            // emit after the transaction commits, guaranteeing at-least-once
-            // delivery even if the process crashes mid-resolution.
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.NOTIFICATION_CREATE,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     userId: prediction.userId,
-                     type: 'WIN',
-                     title: 'You Won!',
-                     message: `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`,
-                     data: { roundId: round.id, amount: toNumber(payout) },
-                  },
-               },
-            });
+          // Resolve the corresponding bet (if exists and is CONFIRMED)
+          const bet = await db.bet.findFirst({
+             where: {
+                userId: prediction.userId,
+                roundId: round.id,
+                status: BetStatus.CONFIRMED,
+             },
+          });
 
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.WEBSOCKET_EMIT,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     eventName: 'notification:new',
-                     room: `user:${prediction.userId}`,
-                     userId: prediction.userId,
-                     data: {
-                        type: 'WIN',
-                        title: 'You Won!',
-                        message: `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`,
-                        data: { roundId: round.id, amount: toNumber(payout) },
-                        isRead: false,
-                     },
-                  },
-               },
-            });
-         } else {
-            // Loser
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: false,
-                  payout: 0,
-               },
-            });
+          if (bet) {
+             await betService.resolveBet(bet.id, won, toNumber(payout));
+          }
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  streak: 0,
-               },
-            });
+          // Write notification outbox event atomically with the payout.
+          // The outbox poller will dispatch the notification and websocket
+          // emit after the transaction commits, guaranteeing at-least-once
+          // delivery even if the process crashes mid-resolution.
+          await db.outboxEvent.create({
+             data: {
+                eventType: OutboxEventType.NOTIFICATION_CREATE,
+                aggregateId: round.id,
+                aggregateType: 'round',
+                payload: {
+                   userId: prediction.userId,
+                   type: won ? 'WIN' : 'LOSS',
+                   title: won ? 'You Won!' : 'Prediction Did Not Win',
+                   message: won
+                      ? `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`
+                      : `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
+                   data: { roundId: round.id, amount: toNumber(payout) },
+                },
+             },
+          });
 
-            // Write LOSS notification outbox event atomically with the payout.
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.NOTIFICATION_CREATE,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     userId: prediction.userId,
-                     type: 'LOSS',
-                     title: 'Prediction Did Not Win',
-                     message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
-                     data: { roundId: round.id },
-                  },
-               },
-            });
-
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.WEBSOCKET_EMIT,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     eventName: 'notification:new',
-                     room: `user:${prediction.userId}`,
-                     userId: prediction.userId,
-                     data: {
-                        type: 'LOSS',
-                        title: 'Prediction Did Not Win',
-                        message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
-                        data: { roundId: round.id },
-                        isRead: false,
-                     },
-                  },
-               },
-            });
-         }
-      }
+          await db.outboxEvent.create({
+             data: {
+                eventType: OutboxEventType.WEBSOCKET_EMIT,
+                aggregateId: round.id,
+                aggregateType: 'round',
+                payload: {
+                   eventName: 'notification:new',
+                   room: `user:${prediction.userId}`,
+                   userId: prediction.userId,
+                   data: {
+                      type: won ? 'WIN' : 'LOSS',
+                      title: won ? 'You Won!' : 'Prediction Did Not Win',
+                      message: won
+                         ? `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`
+                         : `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
+                      data: { roundId: round.id, amount: toNumber(payout) },
+                      isRead: false,
+                   },
+                },
+             },
+          });
+       }
 
       logger.info(
          `Round ${round.id}: Distributed payouts to ${round.predictions.filter((p: any) => p.side === winningSide).length} winners`
@@ -416,33 +518,46 @@ export class ResolutionService {
             : finalPrice.gte(min) && finalPrice.lt(max);
       });
 
-      if (!winningRange) {
-         // Price outside all ranges - refund everyone
-         for (const prediction of round.predictions) {
-            const refundAmount = toDecimal(prediction.amount);
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: null,
-                  payout: toNumber(refundAmount),
-               },
-            });
+if (!winningRange) {
+          // Price outside all ranges - refund everyone
+          for (const prediction of round.predictions) {
+             const refundAmount = toDecimal(prediction.amount);
+             await db.prediction.update({
+                where: { id: prediction.id },
+                data: {
+                   won: null,
+                   payout: toNumber(refundAmount),
+                },
+             });
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  virtualBalance: {
-                     increment: toNumber(refundAmount),
-                  },
-               },
-            });
-         }
+             await db.user.update({
+                where: { id: prediction.userId },
+                data: {
+                   virtualBalance: {
+                      increment: toNumber(refundAmount),
+                   },
+                },
+             });
 
-         logger.info(
-            `Round ${round.id}: Price outside all ranges, refunded all predictions`
-         );
-         return;
-      }
+             // Resolve the corresponding bet as refund (won = null)
+             const bet = await db.bet.findFirst({
+                where: {
+                   userId: prediction.userId,
+                   roundId: round.id,
+                   status: BetStatus.CONFIRMED,
+                },
+             });
+
+             if (bet) {
+                await betService.resolveBet(bet.id, false, toNumber(refundAmount));
+             }
+          }
+
+          logger.info(
+             `Round ${round.id}: Price outside all ranges, refunded all predictions`
+          );
+          return;
+       }
 
       // Calculate total pool and winning pool (decimal-safe)
       const totalPool = sortedRanges.reduce(
@@ -452,38 +567,51 @@ export class ResolutionService {
       const decWinningPool = toDecimal(winningRange.pool);
       const decLosingPool = toDecimal(totalPool).sub(decWinningPool);
 
-      if (decEq(decWinningPool, 0)) {
-         for (const prediction of round.predictions) {
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: false,
-                  payout: 0,
-               },
-            });
+if (decEq(decWinningPool, 0)) {
+          for (const prediction of round.predictions) {
+             await db.prediction.update({
+                where: { id: prediction.id },
+                data: {
+                   won: false,
+                   payout: 0,
+                },
+             });
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  streak: 0,
-               },
-            });
+             await db.user.update({
+                where: { id: prediction.userId },
+                data: {
+                   streak: 0,
+                },
+             });
 
-            // Write LOSS outbox event — winning range existed but had no pool
-            // (no one bet on it), so everyone is a loser.
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.NOTIFICATION_CREATE,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     userId: prediction.userId,
-                     type: 'LOSS',
-                     title: 'Prediction Did Not Win',
-                     message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
-                     data: { roundId: round.id },
-                  },
-               },
+             // Resolve the corresponding bet as loss
+             const bet = await db.bet.findFirst({
+                where: {
+                   userId: prediction.userId,
+                   roundId: round.id,
+                   status: BetStatus.CONFIRMED,
+                },
+             });
+
+             if (bet) {
+                await betService.resolveBet(bet.id, false, 0);
+             }
+
+             // Write LOSS outbox event — winning range existed but had no pool
+             // (no one bet on it), so everyone is a loser.
+             await db.outboxEvent.create({
+                data: {
+                   eventType: OutboxEventType.NOTIFICATION_CREATE,
+                   aggregateId: round.id,
+                   aggregateType: 'round',
+                   payload: {
+                      userId: prediction.userId,
+                      type: 'LOSS',
+                      title: 'Prediction Did Not Win',
+                      message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
+                      data: { roundId: round.id },
+                   },
+                },
             });
 
             await db.outboxEvent.create({
@@ -513,142 +641,98 @@ export class ResolutionService {
          return;
       }
 
-      for (const prediction of round.predictions) {
-         const priceRangeValidation = validateUserPriceRange(
-            prediction.priceRange
-         );
-         if (!priceRangeValidation.valid) {
-            logger.warn(
-               `Invalid price range in prediction ${prediction.id}: ${(priceRangeValidation as any).error}`
-            );
-            continue;
-         }
-         const predictionRange: UserPriceRange = priceRangeValidation.data;
+for (const prediction of round.predictions) {
+          const priceRangeValidation = validateUserPriceRange(
+             prediction.priceRange
+          );
+          if (!priceRangeValidation.valid) {
+             logger.warn(
+                `Invalid price range in prediction ${prediction.id}: ${(priceRangeValidation as any).error}`
+             );
+             continue;
+          }
+          const predictionRange: UserPriceRange = priceRangeValidation.data;
 
-         if (
-            toDecimal(predictionRange.min).eq(toDecimal(winningRange.min)) &&
-            toDecimal(predictionRange.max).eq(toDecimal(winningRange.max))
-         ) {
-            // Winner (decimal-safe)
-            const predAmount = toDecimal(prediction.amount);
-            const share = decMul(
-               decDiv(predAmount, decWinningPool),
-               decLosingPool
-            );
-            const payout = decAdd(predAmount, share);
+          const won =
+             toDecimal(predictionRange.min).eq(toDecimal(winningRange.min)) &&
+             toDecimal(predictionRange.max).eq(toDecimal(winningRange.max));
+          const predAmount = toDecimal(prediction.amount);
+          const payout = won ? calculatePayout(predAmount, decWinningPool, decLosingPool) : toDecimal(0);
 
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: true,
-                  payout: toNumber(payout),
-               },
-            });
+          await db.prediction.update({
+             where: { id: prediction.id },
+             data: {
+                won,
+                payout: toNumber(payout),
+             },
+          });
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  virtualBalance: {
-                     increment: toNumber(payout),
-                  },
-                  wins: {
-                     increment: 1,
-                  },
-                  streak: {
-                     increment: 1,
-                  },
-               },
-            });
+          await db.user.update({
+             where: { id: prediction.userId },
+             data: {
+                virtualBalance: {
+                   increment: toNumber(payout),
+                },
+                wins: {
+                   increment: won ? 1 : 0,
+                },
+                streak: won ? { increment: 1 } : 0,
+             },
+          });
 
-            // Write WIN outbox events atomically with the payout (LEGENDS mode).
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.NOTIFICATION_CREATE,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     userId: prediction.userId,
-                     type: 'WIN',
-                     title: 'You Won!',
-                     message: `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`,
-                     data: { roundId: round.id, amount: toNumber(payout) },
-                  },
-               },
-            });
+          // Resolve the corresponding bet (if exists and is CONFIRMED)
+          const bet = await db.bet.findFirst({
+             where: {
+                userId: prediction.userId,
+                roundId: round.id,
+                status: BetStatus.CONFIRMED,
+             },
+          });
 
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.WEBSOCKET_EMIT,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     eventName: 'notification:new',
-                     room: `user:${prediction.userId}`,
-                     userId: prediction.userId,
-                     data: {
-                        type: 'WIN',
-                        title: 'You Won!',
-                        message: `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`,
-                        data: { roundId: round.id, amount: toNumber(payout) },
-                        isRead: false,
-                     },
-                  },
-               },
-            });
-         } else {
-            // Loser
-            await db.prediction.update({
-               where: { id: prediction.id },
-               data: {
-                  won: false,
-                  payout: 0,
-               },
-            });
+          if (bet) {
+             await betService.resolveBet(bet.id, won, toNumber(payout));
+          }
 
-            await db.user.update({
-               where: { id: prediction.userId },
-               data: {
-                  streak: 0,
-               },
-            });
+          // Write notification outbox events atomically with the payout (LEGENDS mode).
+          await db.outboxEvent.create({
+             data: {
+                eventType: OutboxEventType.NOTIFICATION_CREATE,
+                aggregateId: round.id,
+                aggregateType: 'round',
+                payload: {
+                   userId: prediction.userId,
+                   type: won ? 'WIN' : 'LOSS',
+                   title: won ? 'You Won!' : 'Prediction Did Not Win',
+                   message: won
+                      ? `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`
+                      : `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
+                   data: { roundId: round.id, amount: toNumber(payout) },
+                },
+             },
+          });
 
-            // Write LOSS outbox events atomically with the payout (LEGENDS mode).
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.NOTIFICATION_CREATE,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     userId: prediction.userId,
-                     type: 'LOSS',
-                     title: 'Prediction Did Not Win',
-                     message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
-                     data: { roundId: round.id },
-                  },
-               },
-            });
-
-            await db.outboxEvent.create({
-               data: {
-                  eventType: OutboxEventType.WEBSOCKET_EMIT,
-                  aggregateId: round.id,
-                  aggregateType: 'round',
-                  payload: {
-                     eventName: 'notification:new',
-                     room: `user:${prediction.userId}`,
-                     userId: prediction.userId,
-                     data: {
-                        type: 'LOSS',
-                        title: 'Prediction Did Not Win',
-                        message: `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
-                        data: { roundId: round.id },
-                        isRead: false,
-                     },
-                  },
-               },
-            });
-         }
-      }
+          await db.outboxEvent.create({
+             data: {
+                eventType: OutboxEventType.WEBSOCKET_EMIT,
+                aggregateId: round.id,
+                aggregateType: 'round',
+                payload: {
+                   eventName: 'notification:new',
+                   room: `user:${prediction.userId}`,
+                   userId: prediction.userId,
+                   data: {
+                      type: won ? 'WIN' : 'LOSS',
+                      title: won ? 'You Won!' : 'Prediction Did Not Win',
+                      message: won
+                         ? `Your prediction was correct! You won ${decFixed(payout)} XLM in Round #${round.id.slice(0, 6)}.`
+                         : `Your prediction in Round #${round.id.slice(0, 6)} did not win. Keep trying!`,
+                      data: { roundId: round.id, amount: toNumber(payout) },
+                      isRead: false,
+                   },
+                },
+             },
+          });
+       }
 
       logger.info(
          `Round ${round.id}: Distributed payouts to winners in range [${winningRange.min}, ${winningRange.max}]`

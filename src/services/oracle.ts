@@ -1,6 +1,5 @@
-import axios from 'axios';
 import logger from '../utils/logger';
-import { toDecimal, toNumber, toDecimalString } from '../utils/decimal.util';
+import { toNumber, toDecimalString } from '../utils/decimal.util';
 import { TimeoutResult, withTimeout } from '../utils/timeout-wrapper';
 import { CircuitBreaker, CircuitBreakerOpenError } from '../utils/circuit-breaker';
 import { Decimal } from '@prisma/client/runtime/library';
@@ -8,26 +7,41 @@ import config from '../config';
 import {
   priceOracleFetchFailuresTotal,
   priceOracleUpdatesTotal,
+  recordOracleHealth,
+  OracleHealthSnapshot,
 } from '../metrics/application.metrics';
+import { PriceProvider } from './price-provider.interface';
+import { createDefaultProviders } from './providers';
+
+interface ProviderEntry {
+  provider: PriceProvider;
+  breaker: CircuitBreaker;
+}
 
 class PriceOracle {
   private static instance: PriceOracle;
   private price: Decimal | null = null;
-  private readonly COINGECKO_URL = 'https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd';
+  private lastProvider: string | null = null;
   private readonly POLLING_INTERVAL = config.oracle.pollingIntervalMs;
+  private readonly STALENESS_THRESHOLD = config.oracle.stalenessThresholdMs;
   private readonly REQUEST_TIMEOUT = config.oracle.requestTimeoutMs;
   private readonly MAX_RETRIES = config.oracle.maxRetries;
-  private readonly STALENESS_THRESHOLD = config.oracle.stalenessThresholdMs;
-  private readonly breaker = new CircuitBreaker({
-    name: 'coingecko-price-oracle',
-    failureThreshold: 3,
-    openBackoffMs: 30_000,
-  });
+  private readonly providerChain: ProviderEntry[];
   private pollingInterval: ReturnType<typeof setInterval> | null = null;
   private _running = false;
   private lastUpdatedAt: Date | null = null;
+  private activeSource: string | null = null;
 
-  private constructor() {}
+  private constructor() {
+    this.providerChain = createDefaultProviders(this.REQUEST_TIMEOUT).map((provider) => ({
+      provider,
+      breaker: new CircuitBreaker({
+        name: `${provider.name}-price-oracle`,
+        failureThreshold: 3,
+        openBackoffMs: 30_000,
+      }),
+    }));
+  }
 
   public static getInstance(): PriceOracle {
     if (!PriceOracle.instance) {
@@ -42,15 +56,11 @@ class PriceOracle {
       return;
     }
     this._running = true;
-
-    // Initial fetch
+    this.publishHealthMetrics();
     this.fetchPrice();
-
-    // Start polling interval
     this.pollingInterval = setInterval(() => {
       this.fetchPrice();
     }, this.POLLING_INTERVAL);
-
     logger.info('Price Oracle polling started');
   }
 
@@ -63,6 +73,7 @@ class PriceOracle {
       this.pollingInterval = null;
     }
     this._running = false;
+    this.publishHealthMetrics();
     logger.info('Price Oracle polling stopped');
   }
 
@@ -70,46 +81,44 @@ class PriceOracle {
     return this._running;
   }
 
-  private async fetchPrice(): Promise<void> {
-    let result: TimeoutResult<Decimal>;
+  private async tryProvider(entry: ProviderEntry): Promise<TimeoutResult<Decimal>> {
+    const { provider, breaker } = entry;
 
     try {
-      result = await this.breaker.execute(async () => {
+      const result = await breaker.execute(async () => {
         const timeoutResult = await withTimeout(
-          async () => {
-            const response = await axios.get(this.COINGECKO_URL, {
-              timeout: this.REQUEST_TIMEOUT,
-            });
-            const rawPrice = response.data?.stellar?.usd;
-            if (rawPrice !== undefined && rawPrice !== null) {
-              return toDecimal(rawPrice as string | number);
-            } else {
-              throw new Error('Invalid response structure from CoinGecko: missing stellar.usd');
-            }
-          },
+          () => provider.fetchPrice(),
           {
             timeoutMs: this.REQUEST_TIMEOUT,
-            operationName: 'fetchPriceFromCoinGecko',
+            operationName: `fetchPriceFrom:${provider.name}`,
             retries: this.MAX_RETRIES,
           }
         );
 
         if (!timeoutResult.success) {
-          throw timeoutResult.error ?? new Error('Failed to fetch price from CoinGecko');
+          throw timeoutResult.error ?? new Error(`Failed to fetch price from ${provider.name}`);
         }
 
         return timeoutResult;
       });
+
+      return result;
     } catch (error) {
       if (error instanceof CircuitBreakerOpenError) {
-        logger.warn('Skipped CoinGecko price fetch because circuit breaker is open', {
+        logger.warn(`Skipped ${provider.name} price fetch — circuit breaker is open`, {
           breaker: error.breakerName,
           nextAttemptAt: error.nextAttemptAt.toISOString(),
         });
-        return;
+        return {
+          success: false,
+          error: new Error(`Circuit breaker open for ${provider.name}`),
+          durationMs: 0,
+          retriesUsed: 0,
+          timedOut: false,
+        };
       }
 
-      result = {
+      return {
         success: false,
         error: error instanceof Error ? error : new Error(String(error)),
         durationMs: 0,
@@ -117,30 +126,46 @@ class PriceOracle {
         timedOut: error instanceof Error && error.message.includes('timeout'),
       };
     }
+  }
 
-    if (result.success && result.data) {
-      const fetchedPrice = result.data;
-      this.price = fetchedPrice;
-      this.lastUpdatedAt = new Date();
-      priceOracleUpdatesTotal.inc();
-      logger.info(`Fetched XLM price: $${toDecimalString(fetchedPrice)}`, {
-        durationMs: result.durationMs,
-        retriesUsed: result.retriesUsed,
-      });
-    } else {
-      priceOracleFetchFailuresTotal.inc({
-        reason: result.timedOut ? 'timeout' : 'upstream_error',
-      });
-      logger.error(
-        'Failed to fetch price from CoinGecko after retries',
-        {
-          error: result.error?.message,
+  private async fetchPrice(): Promise<void> {
+    for (const entry of this.providerChain) {
+      const result = await this.tryProvider(entry);
+
+      if (result.success && result.data) {
+        this.price = result.data;
+        this.lastProvider = entry.provider.name;
+        this.activeSource = entry.provider.name;
+        this.lastUpdatedAt = new Date();
+        priceOracleUpdatesTotal.inc({ provider: entry.provider.name });
+        this.publishHealthMetrics();
+        logger.info(`Fetched XLM price: $${toDecimalString(result.data)} via ${entry.provider.name}`, {
+          provider: entry.provider.name,
           durationMs: result.durationMs,
           retriesUsed: result.retriesUsed,
-          timedOut: result.timedOut,
-        }
-      );
+        });
+        return;
+      }
+
+      priceOracleFetchFailuresTotal.inc({
+        reason: result.timedOut ? 'timeout' : 'upstream_error',
+        provider: entry.provider.name,
+      });
+      logger.warn(`Price fetch failed for provider ${entry.provider.name}, trying next`, {
+        provider: entry.provider.name,
+        error: result.error?.message,
+        durationMs: result.durationMs,
+        timedOut: result.timedOut,
+      });
     }
+
+    // Every provider failed this cycle. The last known price (if any) is
+    // retained, but its age keeps climbing — refresh the gauges so the
+    // staleness metric reflects the growing gap even with no new price.
+    this.publishHealthMetrics();
+    logger.error('All price providers failed — price not updated', {
+      providers: this.providerChain.map(e => e.provider.name),
+    });
   }
 
   public getPrice(): Decimal | null {
@@ -155,6 +180,10 @@ class PriceOracle {
     return this.price ? toDecimalString(this.price, places) : null;
   }
 
+  public getLastProvider(): string | null {
+    return this.lastProvider;
+  }
+
   public isStale(): boolean {
     if (!this.lastUpdatedAt) return true;
     return Date.now() - this.lastUpdatedAt.getTime() > this.STALENESS_THRESHOLD;
@@ -162,6 +191,50 @@ class PriceOracle {
 
   public getLastUpdatedAt(): Date | null {
     return this.lastUpdatedAt;
+  }
+
+  public getActiveSource(): string | null {
+    return this.activeSource;
+  }
+
+  /** Configured staleness threshold in milliseconds. */
+  public getStalenessThresholdMs(): number {
+    return this.STALENESS_THRESHOLD;
+  }
+
+  /** Age of the current price in milliseconds, or null if never fetched. */
+  public getStalenessMs(): number | null {
+    if (!this.lastUpdatedAt) return null;
+    return Date.now() - this.lastUpdatedAt.getTime();
+  }
+
+  /** Age of the current price in whole seconds, or null if never fetched. */
+  public getStalenessSeconds(): number | null {
+    const ms = this.getStalenessMs();
+    return ms === null ? null : Math.floor(ms / 1000);
+  }
+
+  /**
+   * Structured freshness snapshot consumed by /health, /metrics, and the
+   * settlement staleness guard. Single source of truth so every surface
+   * reports the same view.
+   */
+  public getHealthSnapshot(): OracleHealthSnapshot {
+    const stalenessMs = this.getStalenessMs();
+    return {
+      running: this._running,
+      hasPrice: this.price !== null,
+      stale: this.isStale(),
+      stalenessSeconds: stalenessMs === null ? null : Math.floor(stalenessMs / 1000),
+      lastUpdateUnixSeconds: this.lastUpdatedAt
+        ? Math.floor(this.lastUpdatedAt.getTime() / 1000)
+        : null,
+    };
+  }
+
+  /** Push the current freshness snapshot into the Prometheus gauges. */
+  private publishHealthMetrics(): void {
+    recordOracleHealth(this.getHealthSnapshot());
   }
 }
 

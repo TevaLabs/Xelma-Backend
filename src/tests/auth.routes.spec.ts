@@ -23,6 +23,9 @@ jest.mock("../middleware/rateLimiter.middleware", () => ({
   predictionRateLimiter: (_req: any, _res: any, next: any) => next(),
   adminRoundRateLimiter: (_req: any, _res: any, next: any) => next(),
   oracleResolveRateLimiter: (_req: any, _res: any, next: any) => next(),
+  betRateLimiter: (_req: any, _res: any, next: any) => next(),
+  batchPredictionRateLimiter: (_req: any, _res: any, next: any) => next(),
+  batchLeaderboardRateLimiter: (_req: any, _res: any, next: any) => next(),
 }));
 
 const mockVerifySignature = stellarService.verifySignature as jest.MockedFunction<
@@ -36,6 +39,7 @@ const mockUserFindUnique = jest.fn();
 const mockUserCreate = jest.fn();
 const mockUserUpdate = jest.fn();
 const mockAuthChallengeFindUnique = jest.fn();
+const mockAuthChallengeFindMany = jest.fn().mockResolvedValue([]);
 const mockAuthChallengeCreate = jest.fn();
 const mockAuthChallengeUpdate = jest.fn();
 const mockAuthChallengeUpdateMany = jest.fn();
@@ -56,6 +60,7 @@ jest.mock("../lib/prisma", () => ({
     },
     authChallenge: {
       findUnique: (...args: any[]) => mockAuthChallengeFindUnique(...args),
+      findMany: (...args: any[]) => mockAuthChallengeFindMany(...args),
       create: (...args: any[]) => mockAuthChallengeCreate(...args),
       update: (...args: any[]) => mockAuthChallengeUpdate(...args),
       updateMany: (...args: any[]) => mockAuthChallengeUpdateMany(...args),
@@ -91,13 +96,15 @@ describe("Auth Routes & JWT Guards (Issue #78)", () => {
     testUser = { id: TEST_USER_ID, walletAddress: TEST_WALLET };
     validToken = generateToken(testUser.id, testUser.walletAddress, UserRole.USER);
 
+    const now = new Date();
     mockUserFindUnique.mockImplementation((args: any) => {
       const id = args?.where?.id;
       if (id === testUser.id)
-        return Promise.resolve({ id: testUser.id, walletAddress: testUser.walletAddress, role: "USER" });
+        return Promise.resolve({ id: testUser.id, walletAddress: testUser.walletAddress, role: "USER", createdAt: now, lastLoginAt: now });
       return Promise.resolve(null);
     });
     mockAuthChallengeDeleteMany.mockResolvedValue({ count: 0 });
+    mockAuthChallengeFindMany.mockResolvedValue([]);
     mockAuthChallengeUpdateMany.mockResolvedValue({ count: 0 });
     mockAuthChallengeCreate.mockImplementation((args: any) =>
       Promise.resolve({
@@ -114,12 +121,14 @@ describe("Auth Routes & JWT Guards (Issue #78)", () => {
     jest.clearAllMocks();
     mockIsValidStellarAddress.mockReturnValue(true);
     mockVerifySignature.mockResolvedValue(true);
+    const now2 = new Date();
     mockUserFindUnique.mockImplementation((args: any) => {
       const id = args?.where?.id;
       if (id === testUser.id)
-        return Promise.resolve({ id: testUser.id, walletAddress: testUser.walletAddress, role: "USER" });
+        return Promise.resolve({ id: testUser.id, walletAddress: testUser.walletAddress, role: "USER", createdAt: now2, lastLoginAt: now2 });
       return Promise.resolve(null);
     });
+    mockAuthChallengeFindMany.mockResolvedValue([]);
     mockAuthChallengeDeleteMany.mockResolvedValue({ count: 0 });
     mockAuthChallengeUpdateMany.mockResolvedValue({ count: 1 });
     mockAuthChallengeCreate.mockImplementation((args: any) =>
@@ -167,7 +176,11 @@ describe("Auth Routes & JWT Guards (Issue #78)", () => {
 
       expect(res.status).toBe(200);
       expect(res.body.challenge).toBeDefined();
-      expect(res.body.challenge).toMatch(/^xelma_auth_/);
+      // New SEP-10-style challenge must contain Domain / Home Domain lines
+      expect(res.body.challenge).toContain('Domain:');
+      expect(res.body.challenge).toContain('Home Domain:');
+      expect(res.body.domain).toBeDefined();
+      expect(res.body.homeDomain).toBeDefined();
       expect(res.body.expiresAt).toBeDefined();
       expect(new Date(res.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
     });
@@ -358,6 +371,45 @@ describe("Auth Routes & JWT Guards (Issue #78)", () => {
         .set("Authorization", "InvalidFormat token");
 
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe("POST /api/auth/refresh", () => {
+    it("should successfully refresh token with valid Authorization header", async () => {
+      const res = await request(app)
+        .post("/api/auth/refresh")
+        .set("Authorization", `Bearer ${validToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.token).toBeDefined();
+      expect(res.body.user).toBeDefined();
+      expect(res.body.user.id).toBe(testUser.id);
+    });
+
+    it("should successfully refresh token when provided in request body", async () => {
+      const res = await request(app)
+        .post("/api/auth/refresh")
+        .send({ token: validToken });
+
+      expect(res.status).toBe(200);
+      expect(res.body.token).toBeDefined();
+      expect(res.body.user.id).toBe(testUser.id);
+    });
+
+    it("should return 401 when no token is provided", async () => {
+      const res = await request(app).post("/api/auth/refresh").send({});
+
+      expect(res.status).toBe(401);
+      expect(res.body.error).toBeDefined();
+    });
+
+    it("should return 401 when invalid token is provided", async () => {
+      const res = await request(app)
+        .post("/api/auth/refresh")
+        .set("Authorization", "Bearer invalid.token.value");
+
+      expect(res.status).toBe(401);
+      expect(res.body.error).toBeDefined();
     });
   });
 });

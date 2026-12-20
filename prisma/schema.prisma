@@ -63,23 +63,60 @@ enum DispatchStatus {
   ABANDONED
 }
 
-/// Outbox event type — mirrors DispatchChannel but lives on the outbox
+/// Outbox event type â€” mirrors DispatchChannel but lives on the outbox
 /// model so the two concerns (outbox vs. DLQ) stay independent.
 enum OutboxEventType {
   NOTIFICATION_CREATE
   WEBSOCKET_EMIT
+  BET_ACCEPTED
+  BET_CONFIRMED
+  BET_RESOLVED
+  BET_FAILED
 }
 
 /// Outbox event status lifecycle:
-///   PENDING   → picked up by the poller
-///   PROCESSING → poller is actively dispatching (prevents double-dispatch)
-///   PROCESSED  → successfully dispatched; eligible for cleanup
-///   FAILED     → all retry attempts exhausted; escalated to DLQ
+///   PENDING   â†’ picked up by the poller
+///   PROCESSING â†’ poller is actively dispatching (prevents double-dispatch)
+///   PROCESSED  â†’ successfully dispatched; eligible for cleanup
+///   FAILED     â†’ all retry attempts exhausted; escalated to DLQ
 enum OutboxEventStatus {
   PENDING
   PROCESSING
   PROCESSED
   FAILED
+}
+
+enum TournamentStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// Lifecycle of a tournament waitlist entry (Issue #874).
+///
+///   WAITING   -> queued for a free slot
+///   PROMOTED  -> a slot became free and the user took the participant seat
+///   CANCELLED -> the user left the queue (or the tournament closed the queue)
+enum TournamentWaitlistStatus {
+  WAITING
+  PROMOTED
+  CANCELLED
+}
+
+/// Lifecycle of a payout claim (Issue #492).
+///
+///   PENDING   -> discovered by the sweeper (or a user claim); waiting to be worked
+///   SUBMITTED -> claim_winnings tx sent; awaiting on-chain confirmation
+///   CONFIRMED -> terminal: paid on-chain, or closed with 0 owed
+///   FAILED    -> last attempt failed; eligible for automatic retry
+///   NEEDS_MANUAL_REVIEW -> automatic retry exhausted/unsafe; operator action required
+enum ClaimStatus {
+  PENDING
+  SUBMITTED
+  CONFIRMED
+  FAILED
+  NEEDS_MANUAL_REVIEW
 }
 
 // =======================
@@ -90,18 +127,17 @@ model User {
   id                      String    @id @default(uuid())
   walletAddress           String    @unique
   publicKey               String?
-  nickname                String?
+  nickname                String?   @unique
   avatarUrl               String?
   preferences             Json?
   virtualBalance          Decimal   @default(1000) @db.Decimal(20, 8)
-  wins          Int      @default(0)
-  streak        Int      @default(0)
+  wins                    Int       @default(0)
+  streak                  Int       @default(0)
   role                    UserRole  @default(USER)
   notificationPreferences Json?     @default("{\"win\": true, \"loss\": true, \"roundStart\": false, \"bonus\": true, \"announcement\": true}")
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
   lastLoginAt             DateTime?
-
 
   // Relations
   messages            Message[]
@@ -112,6 +148,73 @@ model User {
   stats               UserStats?
   transactions        Transaction[]
   multiplayerSessions MultiplayerSession[]
+  tournamentParticipants TournamentParticipant[]
+  tournamentWaitlist    TournamentWaitlist[]
+  bets                Bet[]
+  claims              Claim[]
+}
+
+model Tournament {
+  id                String                      @id @default(uuid())
+  name              String
+  description       String
+  mode              GameMode
+  status            TournamentStatus            @default(UPCOMING)
+  entryFee          Decimal                     @db.Decimal(20, 8)
+  prizePool         Decimal                     @db.Decimal(20, 8)
+  maxParticipants   Int
+  currentParticipants Int                     @default(0)
+  startTime         DateTime
+  endTime           DateTime
+  rounds            Int                         @default(1)
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
+
+  participants TournamentParticipant[]
+  waitlist     TournamentWaitlist[]
+
+  @@index([status])
+  @@index([mode])
+}
+
+model TournamentParticipant {
+  id           String     @id @default(uuid())
+  tournamentId String
+  userId       String
+  joinedAt     DateTime   @default(now())
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, userId])
+  @@index([tournamentId])
+  @@index([userId])
+}
+
+/// Queue of users who tried to join a full tournament (Issue #874).
+///
+/// The `position` column is a monotonically increasing ticket: it is handed
+/// out under the tournament row lock, so the queue order is deterministic
+/// (first come, first served) and a cancelled or promoted ticket is never
+/// reused. The *rank* a waiting user sees is derived from it (the number of
+/// still-waiting entries with a smaller ticket + 1), which keeps the
+/// user-facing position contiguous even when somebody ahead leaves.
+model TournamentWaitlist {
+  id           String                   @id @default(uuid())
+  tournamentId String
+  userId       String
+  position     Int
+  status       TournamentWaitlistStatus @default(WAITING)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, userId])
+  @@unique([tournamentId, position])
+  @@index([tournamentId, status])
+  @@index([userId])
 }
 
 model Message {
@@ -160,6 +263,7 @@ model Round {
   updatedAt DateTime @updatedAt
 
   predictions Prediction[]
+  bets        Bet[]
   User        User?        @relation(fields: [userId], references: [id])
   userId      String?
 
@@ -173,7 +277,7 @@ model Prediction {
   userId     String
   roundId    String
   side       PredictionSide?
-  amount     Decimal @db.Decimal(18, 8)
+  amount     Decimal         @db.Decimal(18, 8)
   priceRange Json?
 
   user  User  @relation(fields: [userId], references: [id])
@@ -182,11 +286,99 @@ model Prediction {
   won    Boolean?
   payout Decimal? @db.Decimal(18, 8)
 
+  // Chain execution state — tracks Soroban submission lifecycle.
+  // UP_DOWN predictions start as PENDING; LEGENDS start as NOT_REQUIRED.
+  chainStatus        PredictionChainStatus @default(PENDING)
+  txHash             String?               @unique
+  chainAttemptCount  Int                   @default(0)
+  chainFailureReason String?
+  chainSubmittedAt   DateTime?
+  chainConfirmedAt   DateTime?
+  chainFailedAt      DateTime?
+  compensatedAt      DateTime?
+
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([roundId, userId])
   @@index([userId])
   @@index([roundId])
+  @@index([chainStatus])
+}
+
+enum PredictionChainStatus {
+  NOT_REQUIRED
+  PENDING
+  SUBMITTED
+  CONFIRMED
+  FAILED
+  NEEDS_MANUAL_REVIEW
+}
+
+enum BetStatus {
+  ACCEPTED
+  SUBMITTED
+  CONFIRMED
+  RESOLVED
+  FAILED
+}
+
+enum BetMode {
+  UP_DOWN
+  PRECISION
+}
+
+model Bet {
+  id              String     @id @default(uuid())
+  userId          String
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roundId         String?
+  round           Round?     @relation(fields: [roundId], references: [id], onDelete: SetNull)
+  mode            BetMode
+  side            PredictionSide?
+  amount          Decimal    @db.Decimal(20, 8)
+  predictedPrice  Decimal?   @db.Decimal(18, 8)
+  status          BetStatus  @default(ACCEPTED)
+  txHash          String?    @unique
+  failureReason   String?
+  submittedAt     DateTime?
+  confirmedAt     DateTime?
+  resolvedAt      DateTime?
+  failedAt        DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([userId])
+  @@index([roundId])
+  @@index([status])
+  @@index([txHash])
+  @@index([createdAt])
+}
+
+/// Ledger of payout claim attempts, one row per (wallet, claim episode).
+///
+/// Written on the user claim path (`bet.service.claimWinnings`) and driven by
+/// the payout reconciliation worker (Issue #492). The worker re-checks
+/// on-chain state, retries safe cases, and flags `NEEDS_MANUAL_REVIEW` when
+/// automatic retry is exhausted or unsafe. `txHash` is unique so a given
+/// claim transaction can never be recorded twice (no double-payout bookkeeping).
+model Claim {
+  id            String      @id @default(uuid())
+  userId        String?
+  user          User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  walletAddress String
+  amount        Decimal?    @db.Decimal(20, 8)
+  status        ClaimStatus @default(PENDING)
+  txHash        String?     @unique
+  attempts      Int         @default(0)
+  lastError     String?     @db.VarChar(1000)
+  claimedAt     DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([walletAddress])
+  @@index([status, createdAt])
+  @@index([userId])
 }
 
 model Notification {
@@ -257,20 +449,21 @@ model Transaction {
 ///   - `disconnectedAt` is null while the session is live; setting it
 ///     marks the session as resumable until cleaned up by retention.
 model MultiplayerSession {
-  id             String   @id @default(uuid())
+  id             String    @id @default(uuid())
   userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   walletAddress  String
   socketId       String?
-  rooms          Json     @default("[]")
+  rooms          Json      @default("[]")
   metadata       Json?
-  connectedAt    DateTime @default(now())
-  lastSeenAt     DateTime @default(now())
+  connectedAt    DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
   disconnectedAt DateTime?
 
   @@unique([userId])
   @@index([walletAddress])
   @@index([lastSeenAt])
+  @@index([disconnectedAt])
 }
 
 /// Dead-letter queue row for a notification or websocket dispatch that
@@ -279,16 +472,16 @@ model MultiplayerSession {
 /// signal. `attempts` and `lastError` track how the entry has aged so a
 /// stuck row can be triaged from `/api/admin/dead-letter`.
 model FailedDispatch {
-  id        String          @id @default(uuid())
-  channel   DispatchChannel
-  eventName String?
-  userId    String?
-  payload   Json
-  attempts  Int             @default(1)
-  status    DispatchStatus  @default(PENDING)
-  lastError String          @db.VarChar(1000)
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  id          String          @id @default(uuid())
+  channel     DispatchChannel
+  eventName   String?
+  userId      String?
+  payload     Json
+  attempts    Int             @default(1)
+  status      DispatchStatus  @default(PENDING)
+  lastError   String          @db.VarChar(1000)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
   lastRetryAt DateTime?
   resolvedAt  DateTime?
 
@@ -311,8 +504,8 @@ model FailedDispatch {
 /// the in-process notification call.
 ///
 /// Storage notes:
-///   - `aggregateId` is the business entity id (roundId, predictionId, …).
-///   - `aggregateType` is a short label ("round", "prediction", …).
+///   - `aggregateId` is the business entity id (roundId, predictionId, â€¦).
+///   - `aggregateType` is a short label ("round", "prediction", â€¦).
 ///   - `payload` is the full data needed to reconstruct the dispatch.
 ///   - `attempts` starts at 0 and is incremented on each dispatch attempt.
 ///   - `processedAt` is set when status transitions to PROCESSED.
@@ -342,7 +535,7 @@ model RateLimitMetric {
   ip        String?
   userId    String?
   timestamp DateTime @default(now())
-  
+
   @@index([endpoint])
   @@index([timestamp])
   @@index([key])
@@ -359,18 +552,114 @@ model RateLimitMetric {
 /// 
 /// Retention: rows older than 24 hours can be safely deleted.
 model IdempotencyKey {
-  id              String   @id @default(uuid())
-  userId          String
-  endpoint        String
-  idempotencyKey  String
-  requestHash     String   // Hash of request body to detect mutations
-  responseStatus  Int      // HTTP status code (200, 400, etc.)
-  responseBody    Json     // Cached response to return on retry
-  createdAt       DateTime @default(now())
-  expiresAt       DateTime // 24 hours from creation
+  id             String   @id @default(uuid())
+  userId         String
+  endpoint       String
+  idempotencyKey String
+  requestHash    String // Hash of request body to detect mutations
+  responseStatus Int // HTTP status code (200, 400, etc.)
+  responseBody   Json // Cached response to return on retry
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime // 24 hours from creation
 
   @@unique([userId, endpoint, idempotencyKey])
   @@index([userId])
   @@index([expiresAt])
 }
 
+/// Security audit log for authentication and authorization events.
+/// Stores structured audit events for compliance, security monitoring,
+/// and forensic analysis. Retention policy controls how long logs are kept.
+model AuditLog {
+  id String @id @default(uuid())
+
+  // Event identification
+  eventType String @db.VarChar(100)
+  severity  String @db.VarChar(20)
+  message   String @db.VarChar(500)
+  outcome   String @db.VarChar(20)
+
+  // Actor information
+  actorType     String  @db.VarChar(50)
+  walletAddress String? @db.VarChar(100)
+  userId        String? @db.VarChar(100)
+  ipAddress     String? @db.VarChar(45)
+  userAgent     String? @db.VarChar(500)
+
+  // Context information
+  requestId String? @db.VarChar(100)
+  sessionId String? @db.VarChar(100)
+  endpoint  String? @db.VarChar(200)
+  method    String? @db.VarChar(10)
+
+  // Resource information
+  resourceType          String? @db.VarChar(50)
+  resourceId            String? @db.VarChar(100)
+  resourceWalletAddress String? @db.VarChar(100)
+
+  // Additional metadata (JSON)
+  metadata Json?
+
+  // Timestamps
+  timestamp DateTime @default(now())
+
+  @@index([eventType])
+  @@index([severity])
+  @@index([timestamp])
+  @@index([walletAddress])
+  @@index([userId])
+  @@index([outcome])
+}
+
+// =======================
+// Mock Data Models
+// =======================
+
+model MockRound {
+  id              String   @id
+  asset           String
+  mode            String
+  status          String
+  startPrice      Decimal  @db.Decimal(20, 8) @map("start_price")
+  poolUp          Decimal? @db.Decimal(20, 8) @map("pool_up")
+  poolDown        Decimal? @db.Decimal(20, 8) @map("pool_down")
+  totalPool       Decimal? @db.Decimal(20, 8) @map("total_pool")
+  predictionCount Int?     @map("prediction_count")
+  closesAt        String   @map("closes_at")
+
+  @@map("hackathon_rounds")
+}
+
+model MockLeaderboard {
+  address         String @id
+  rank            Int
+  totalWins       Int    @map("total_wins")
+  totalLosses     Int    @map("total_losses")
+  winStreak       Int    @map("current_streak")
+  xp              Int
+  rankTitle       String @map("rank_title")
+  balance         Int    @default(1000)
+  pendingWinnings Int    @map("pending_winnings") @default(0)
+
+  @@map("hackathon_users")
+}
+
+model MockBet {
+  id             Int       @id @default(autoincrement())
+  roundId        String    @map("round_id")
+  address        String
+  amount         Decimal   @db.Decimal(20, 8)
+  side           String?
+  predictedPrice Decimal?  @db.Decimal(20, 8) @map("predicted_price")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@map("hackathon_bets")
+}
+
+model MockPlatformStat {
+  id                   Int     @id @default(1)
+  totalRounds          Int
+  totalVxlmDistributed Decimal @db.Decimal(20, 8)
+  activePlayers        Int
+  totalBetsPlaced      Int
+}

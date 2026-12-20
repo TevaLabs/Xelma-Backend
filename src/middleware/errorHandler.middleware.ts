@@ -1,6 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { Prisma } from '@prisma/client';
-import { AppError, ValidationError, ErrorCode } from '../utils/errors';
+import {
+  PrismaClientKnownRequestError,
+  PrismaClientValidationError,
+} from '@prisma/client/runtime/library';
+import { AppError, BackpressureError, ValidationError, ErrorCode } from '../utils/errors';
+import { CircuitBreakerOpenError } from '../utils/circuit-breaker';
 import logger from '../utils/logger';
 
 /**
@@ -11,15 +15,17 @@ export interface ErrorResponse {
   error: string;
   message: string;
   code: string;
+  path: string; // <-- Added to satisfy the explicit issue requirement
   requestId?: string;
   details?: { field: string; message: string }[];
   timestamp?: string;
+  retryAfter?: number;
 }
 
 /**
  * Maps a Prisma known-request error to an AppError.
  */
-function fromPrismaError(err: Prisma.PrismaClientKnownRequestError): AppError {
+function fromPrismaError(err: PrismaClientKnownRequestError): AppError {
   switch (err.code) {
     case 'P2025':
       // Record not found
@@ -44,21 +50,41 @@ function fromPrismaError(err: Prisma.PrismaClientKnownRequestError): AppError {
 /**
  * Central Express error-handling middleware.
  *
- * Register this LAST in src/index.ts so it catches errors forwarded
+ * Register this LAST in src/index.ts or src/app.ts so it catches errors forwarded
  * via `next(error)` from any route or middleware.
  */
 export function errorHandler(
   err: unknown,
   req: Request,
   res: Response,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _next: NextFunction,
+  next: NextFunction,
+  useErrorNames = false,
 ): void {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   let appError: AppError;
 
-  if (err instanceof AppError) {
+  let retryAfterSeconds: number | undefined;
+
+  if (err instanceof BackpressureError) {
     appError = err;
-  } else if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    retryAfterSeconds = err.retryAfterSeconds;
+  } else if (err instanceof CircuitBreakerOpenError) {
+    appError = new AppError(
+      'Contract service temporarily unavailable. Please retry shortly.',
+      503,
+      ErrorCode.EXTERNAL_SERVICE_ERROR,
+    );
+    retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((err.nextAttemptAt.getTime() - Date.now()) / 1000),
+    );
+  } else if (err instanceof AppError) {
+    appError = err;
+  } else if (err instanceof PrismaClientKnownRequestError) {
     appError = fromPrismaError(err);
   } else if (
     err instanceof SyntaxError &&
@@ -67,7 +93,12 @@ export function errorHandler(
     (err as any).type === 'entity.parse.failed'
   ) {
     appError = new ValidationError('Malformed JSON body');
-  } else if (err instanceof Prisma.PrismaClientValidationError) {
+  } else if (
+    (err as any)?.type === 'entity.too.large' ||
+    (err as any)?.status === 413
+  ) {
+    appError = new AppError('Payload too large', 413, 'PAYLOAD_TOO_LARGE');
+  } else if (err instanceof PrismaClientValidationError) {
     appError = new ValidationError('Invalid database query parameters');
   } else if (err instanceof Error) {
     appError = new AppError(err.message || 'Internal Server Error', 500, ErrorCode.INTERNAL_SERVER_ERROR);
@@ -85,19 +116,29 @@ export function errorHandler(
     message: appError.message,
     requestId,
     timestamp,
+    path: req.originalUrl,
     ...(appError.details && { details: appError.details }),
     ...(isDev && err instanceof Error && { stack: err.stack }),
   });
 
   const body: ErrorResponse & { stack?: string } = {
-    error: appError.name,
+    // Preserve the hackathon client's legacy error labels.
+    error: useErrorNames && appError.statusCode !== 413
+      ? (err instanceof Error ? err.name : appError.name)
+      : appError.message || appError.name,
     message: appError.message,
     code: appError.code,
+    path: req.originalUrl, // <-- Explicitly mapped parameter requirement
     requestId,
     timestamp,
+    ...(retryAfterSeconds !== undefined && { retryAfter: retryAfterSeconds }),
     ...(appError.details && { details: appError.details }),
     ...(isDev && err instanceof Error && { stack: err.stack }),
   };
+
+  if (retryAfterSeconds !== undefined) {
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+  }
 
   res.status(appError.statusCode).json(body);
 }
@@ -107,12 +148,12 @@ export function errorHandler(
  * automatically forwarded to the error handler via `next(error)`.
  *
  * Usage:
- *   router.get('/path', asyncHandler(async (req, res) => { ... }));
+ * router.get('/path', asyncHandler(async (req, res) => { ... }));
  */
-export function asyncHandler(
-  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>,
+export function asyncHandler<Req extends Request = Request>(
+  fn: (req: Req, res: Response, next: NextFunction) => Promise<unknown>,
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    Promise.resolve(fn(req, res, next)).catch(next);
+    Promise.resolve(fn(req as Req, res, next)).catch(next);
   };
 }

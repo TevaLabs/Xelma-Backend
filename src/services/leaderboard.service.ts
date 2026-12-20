@@ -3,6 +3,7 @@ import { prisma } from "../lib/prisma";
 import {
   getJsonFromCache,
   invalidateLeaderboardSortedSet,
+  invalidateNamespace,
   setJsonToCache,
   zsetCard,
   zsetRangeWithScores,
@@ -13,7 +14,8 @@ import {
   LeaderboardCursorResponse,
   LeaderboardResponse,
 } from "../types/leaderboard.types";
-import { toDecimal, toNumber } from "../utils/decimal.util";
+import { toDecimal, toNumber, serializeMoney } from "../utils/decimal.util";
+import { isPredictionCorrect } from "../utils/prediction-outcome.util";
 import {
   buildCursorMeta,
   buildOffsetMeta,
@@ -36,8 +38,10 @@ const LEADERBOARD_CACHE_TTL_SECONDS = parseInt(
  *
  * Materialized sorted set:
  * - Key: `${REDIS_CACHE_PREFIX}:leaderboard:zset`
- * - Score: totalEarnings (float, higher = better rank)
- * - Member: userId
+ * - Score: `0` (fixed); members are lexicographically encoded
+ *   `Decimal(20, 8)` keys (`encodeLeaderboardMember`) so ranking is
+ *   decimal-safe with zero IEEE 754 float precision loss.
+ * - Member: `<sign>:<12-digit-int>.<8-digit-frac>:<userId>`
  *
  * The sorted set is the primary rank-computation path. When it is absent
  * (Redis unavailable or after invalidation) the service falls back to the
@@ -81,14 +85,14 @@ function buildEntry(
     rank,
     userId: stat.user.id,
     walletAddress: maskWalletAddress(stat.user.walletAddress),
-    totalEarnings: toNumber(stat.totalEarnings),
+    totalEarnings: serializeMoney(stat.totalEarnings),
     totalPredictions: stat.totalPredictions,
     accuracy: calculateAccuracy(stat.correctPredictions, stat.totalPredictions),
     modeStats: {
       upDown: {
         wins: stat.upDownWins,
         losses: stat.upDownLosses,
-        earnings: toNumber(stat.upDownEarnings),
+        earnings: serializeMoney(stat.upDownEarnings),
         accuracy: calculateAccuracy(
           stat.upDownWins,
           stat.upDownWins + stat.upDownLosses,
@@ -97,7 +101,7 @@ function buildEntry(
       legends: {
         wins: stat.legendsWins,
         losses: stat.legendsLosses,
-        earnings: toNumber(stat.legendsEarnings),
+        earnings: serializeMoney(stat.legendsEarnings),
         accuracy: calculateAccuracy(
           stat.legendsWins,
           stat.legendsWins + stat.legendsLosses,
@@ -208,6 +212,105 @@ export async function getLeaderboard(
     leaderboard,
     userPosition,
     totalUsers: totalUsers ?? 0,
+    pagination: buildOffsetMeta(limit, offset, totalUsers ?? 0),
+  };
+
+  await setJsonToCache(
+    LEADERBOARD_CACHE_NAMESPACE,
+    rawKey,
+    payload,
+    LEADERBOARD_CACHE_TTL_SECONDS,
+  );
+
+  return {
+    ...payload,
+    lastUpdated: new Date().toISOString(),
+  };
+}
+
+/**
+ * Cursor encodes `{ totalEarnings, userId }` of the last entry on the
+ * previous page. Using both fields handles ties in totalEarnings correctly.
+ *
+ * @param limit  - page size (1–500)
+ * @param cursor - opaque cursor from a previous response (optional)
+ * @param userId - authenticated user id for userPosition lookup (optional)
+ */
+export async function getLeaderboardCursor(
+  limit: number = 100,
+  cursor?: string,
+  userId?: string,
+): Promise<LeaderboardCursorResponse> {
+  const rawKey = `limit=${limit}:cursor=${cursor ?? "none"}:user=${userId ?? "anon"}`;
+
+  type LeaderboardCursorCachePayload = Omit<LeaderboardCursorResponse, "lastUpdated">;
+
+  // Try versioned JSON cache first
+  const cached = await getJsonFromCache<LeaderboardCursorCachePayload>(
+    LEADERBOARD_CACHE_NAMESPACE,
+    rawKey,
+  );
+
+  if (cached) {
+    return {
+      ...cached,
+      lastUpdated: new Date().toISOString(),
+    };
+  }
+
+  const decoded = decodeCursor<{ totalEarnings: string; userId: string }>(cursor);
+
+  // Fetch limit+1 rows for the sentinel trick
+  const userStats = await prisma.userStats.findMany({
+    take: limit + 1,
+    orderBy: [{ totalEarnings: "desc" }, { userId: "asc" }],
+    ...(decoded
+      ? {
+          cursor: { userId: decoded.userId },
+          skip: 1,
+        }
+      : {}),
+    include: {
+      user: {
+        select: {
+          id: true,
+          walletAddress: true,
+        },
+      },
+    },
+  });
+
+  // We need the global offset of the first row on this page to compute ranks.
+  // Count how many rows have higher earnings than the cursor row.
+  let rankOffset = 0;
+  if (decoded) {
+    rankOffset = await prisma.userStats.count({
+      where: {
+        totalEarnings: { gt: decoded.totalEarnings },
+      },
+    });
+  }
+
+  const pagination = buildCursorMeta(limit, userStats, (stat) => ({
+    totalEarnings: stat.totalEarnings.toString(),
+    userId: stat.userId,
+  }));
+
+  const pageStats = trimSentinel(userStats, limit);
+
+  const leaderboard: LeaderboardEntry[] = pageStats.map((stat, index) =>
+    buildEntry(stat, rankOffset + index + 1)
+  );
+
+  let userPosition: LeaderboardEntry | undefined;
+  if (userId) {
+    userPosition = await getUserPosition(userId);
+  }
+
+  const payload: LeaderboardCursorCachePayload = {
+    leaderboard,
+    userPosition,
+    pagination,
   };
 
   await setJsonToCache(
@@ -312,6 +415,9 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
     where: { id: roundId },
     include: {
       predictions: {
+        where: {
+          chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+        },
         include: { user: true },
       },
     },
@@ -324,7 +430,7 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
   // Process each prediction inside its own transaction so a failure on one
   // user does not roll back the others.
   for (const prediction of round.predictions) {
-    const isCorrect = calculatePredictionResult(prediction, round);
+    const isCorrect = isPredictionCorrect(prediction, round);
     const earnings = toDecimal(
       isCorrect ? toNumber(prediction.amount) : -toNumber(prediction.amount),
     );
@@ -366,6 +472,7 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
 
   // All DB writes are done. Invalidate both cache layers so the next
   // leaderboard read rebuilds from the freshly updated DB rows.
+  void invalidateNamespace("leaderboard").catch(() => {});
   void invalidateLeaderboardSortedSet().catch(() => {
     // Already logged inside invalidateLeaderboardSortedSet.
   });
@@ -375,19 +482,7 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
 // Private helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-function calculatePredictionResult(prediction: any, round: any): boolean {
-  if (round.startPrice === null || round.endPrice === null) return false;
+// The "was this prediction correct?" rule now lives in
+// `src/utils/prediction-outcome.util.ts` so the incremental writer here and
+// the full rebuild in `stats.service.ts` (Issue #877) can never disagree.
 
-  if (round.mode === GameMode.UP_DOWN) {
-    const priceWentUp = round.endPrice.gt(round.startPrice);
-    return (
-      (prediction.side === "UP" && priceWentUp) ||
-      (prediction.side === "DOWN" && !priceWentUp)
-    );
-  } else {
-    if (!prediction.priceRange) return false;
-    const range = prediction.priceRange as { min: number; max: number };
-    const endPrice = toNumber(round.endPrice);
-    return endPrice >= range.min && endPrice <= range.max;
-  }
-}

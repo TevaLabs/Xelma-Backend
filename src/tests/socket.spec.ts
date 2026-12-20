@@ -30,11 +30,15 @@ const SOCKET_WALLET = 'GSOCKET_TEST_USER___________________________';
 
 const mockUserFindUnique = jest.fn();
 const mockChatSendMessage = jest.fn();
+const mockRoundFindMany = jest.fn();
 
 jest.mock('../lib/prisma', () => ({
    prisma: {
       user: {
          findUnique: (...args: any[]) => mockUserFindUnique(...args),
+      },
+      round: {
+         findMany: (...args: any[]) => mockRoundFindMany(...args),
       },
       $disconnect: jest.fn().mockResolvedValue(undefined),
    },
@@ -152,17 +156,29 @@ describe('Socket.IO Auth & Room Events (Issue #78)', () => {
       });
    });
 
-   afterAll(async () => {
-      if (httpServer) {
-         await new Promise<void>(resolve => {
-            httpServer.closeAllConnections?.();
-            httpServer.close(() => resolve());
-         });
-      }
-      jest.clearAllMocks();
-   }, 15000);
+    beforeEach(() => {
+       mockUserFindUnique.mockReset();
+       mockUserFindUnique.mockResolvedValue({
+          id: testUser.id,
+          walletAddress: testUser.walletAddress,
+          role: UserRole.USER,
+       });
+       mockChatSendMessage.mockReset();
+       mockRoundFindMany.mockReset();
+       mockRoundFindMany.mockResolvedValue([]);
+    });
 
-   describe('Socket auth', () => {
+    afterAll(async () => {
+       if (httpServer) {
+          await new Promise<void>(resolve => {
+             httpServer.closeAllConnections?.();
+             httpServer.close(() => resolve());
+          });
+       }
+       jest.clearAllMocks();
+    }, 15000);
+
+    describe('Socket auth', () => {
       it('should allow connection without token (unauthenticated)', async () => {
          const client = ioClient(baseURL, {
             transports: ['websocket'],
@@ -296,24 +312,77 @@ describe('Socket.IO Auth & Room Events (Issue #78)', () => {
          client.disconnect();
       });
 
-      it('should emit error when unauthenticated user tries join:notifications', async () => {
-         const client = ioClient(baseURL, {
-            transports: ['websocket'],
-            autoConnect: false,
-         });
+       it('should emit error when unauthenticated user tries join:notifications', async () => {
+          const client = ioClient(baseURL, {
+             transports: ['websocket'],
+             autoConnect: false,
+          });
 
-         client.connect();
-         await waitForConnect(client);
+          client.connect();
+          await waitForConnect(client);
 
-         const errMsg = waitFor(client, 'error');
-         client.emit('join:notifications');
+          const errMsg = waitFor(client, 'error');
+          client.emit('join:notifications');
 
-         const data = await errMsg;
-         expect(data.message).toContain('Authentication required');
+          const data = await errMsg;
+          expect(data.message).toContain('Authentication required');
 
-         client.disconnect();
-      });
-   });
+          client.disconnect();
+       });
+
+       it('should reject joining another user\'s private notification room', async () => {
+          const ownerToken = generateToken(
+             'socket-owner-user-id',
+             'GOWNER______________________________',
+             UserRole.USER,
+          );
+          const attackerToken = generateToken(
+             'socket-attacker-user-id',
+             'GATTACKER___________________________',
+             UserRole.USER,
+          );
+
+          mockUserFindUnique.mockImplementation(async ({ where }: any) => {
+             if (where.id === 'socket-owner-user-id') {
+                return {
+                   id: 'socket-owner-user-id',
+                   walletAddress: 'GOWNER______________________________',
+                };
+             }
+             if (where.id === 'socket-attacker-user-id') {
+                return {
+                   id: 'socket-attacker-user-id',
+                   walletAddress: 'GATTACKER___________________________',
+                };
+             }
+             return null;
+          });
+
+          const owner = ioClient(baseURL, {
+             auth: { token: ownerToken },
+             transports: ['websocket'],
+             autoConnect: false,
+          });
+          const attacker = ioClient(baseURL, {
+             auth: { token: attackerToken },
+             transports: ['websocket'],
+             autoConnect: false,
+          });
+
+          owner.connect();
+          attacker.connect();
+          await Promise.all([waitForConnect(owner), waitForConnect(attacker)]);
+
+          const err = waitFor(attacker, 'error');
+          attacker.emit('join:notifications', `user:socket-owner-user-id`);
+
+          const data = await err;
+          expect(data.message).toContain('Unauthorized');
+
+          owner.disconnect();
+          attacker.disconnect();
+       });
+    });
 
    describe('chat:send', () => {
       beforeEach(() => {
@@ -739,6 +808,99 @@ describe('Socket.IO Auth & Room Events (Issue #78)', () => {
          for (const id of socketIds) {
             expect(connectionRegistry.has(id)).toBe(false);
          }
+      });
+   });
+
+   describe('Room-per-round events (Issue #226)', () => {
+      beforeEach(() => {
+         mockRoundFindMany.mockReset();
+      });
+
+      it('should emit room:joined when joining a specific round room', async () => {
+         const client = ioClient(baseURL, {
+            transports: ['websocket'],
+            autoConnect: false,
+         });
+
+         client.connect();
+         await waitForConnect(client);
+
+         const joined = waitFor(client, 'room:joined');
+         client.emit('join:round', { roundId: 'round-123' });
+
+         const data = await joined;
+         expect(data).toEqual({ room: 'round:round-123' });
+
+         client.disconnect();
+      });
+
+      it('should emit room:left when leaving a specific round room', async () => {
+         const client = ioClient(baseURL, {
+            transports: ['websocket'],
+            autoConnect: false,
+         });
+
+         client.connect();
+         await waitForConnect(client);
+         client.emit('join:round', 'round-456');
+         await waitFor(client, 'room:joined');
+
+         const left = waitFor(client, 'room:left');
+         client.emit('leave:round', 'round-456');
+
+         const data = await left;
+         expect(data).toEqual({ room: 'round:round-456' });
+
+         client.disconnect();
+      });
+
+      it('should receive round_update and price_update in the specific round room', async () => {
+         mockRoundFindMany.mockResolvedValue([{ id: 'round-789' }]);
+
+         const client = ioClient(baseURL, {
+            transports: ['websocket'],
+            autoConnect: false,
+         });
+
+         client.connect();
+         await waitForConnect(client);
+         client.emit('join:round', 'round-789');
+         await waitFor(client, 'room:joined');
+
+         // 1. Emit round_update via websocketService
+         const roundUpdatePromise = waitFor(client, 'round_update');
+         const websocketService = require('../services/websocket.service').default;
+         websocketService.emitRoundUpdate({
+            id: 'round-789',
+            mode: 'UP_DOWN',
+            status: 'ACTIVE',
+            startTime: new Date(),
+            endTime: new Date(),
+            startPrice: 1.25,
+            poolUp: 100,
+            poolDown: 200,
+         });
+
+         const roundUpdateData = await roundUpdatePromise;
+         expect(roundUpdateData).toMatchObject({
+            id: 'round-789',
+            mode: 'UP_DOWN',
+            status: 'ACTIVE',
+            poolUp: 100,
+            poolDown: 200,
+         });
+
+         // 2. Emit price_update via websocketService
+         const priceUpdatePromise = waitFor(client, 'price_update');
+         await websocketService.emitPriceUpdate('XLM', '1.30');
+
+         const priceUpdateData = await priceUpdatePromise;
+         expect(priceUpdateData).toMatchObject({
+            asset: 'XLM',
+            price: '1.30',
+         });
+
+         client.disconnect();
       });
    });
 });

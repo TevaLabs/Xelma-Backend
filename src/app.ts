@@ -1,27 +1,29 @@
-import express, { Application } from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
-import morgan from 'morgan';
-import routes from './routes';
-import healthRoutes from './routes/health';
-import statsRoutes from './routes/stats';
-import roundsRoutes from './routes/rounds';
-import leaderboardRoutes from './routes/leaderboard';
-import { apiRateLimiter, writeRateLimiter } from './middleware/rateLimiter';
+/**
+ * Hackathon / demo entrypoint (`npm run dev:hackathon`).
+ *
+ * HTTP wiring lives in `src/app-factory.ts`; this file only selects the mode.
+ * See CONTRIBUTING.md for the feature-flag matrix.
+ */
+import { Application } from 'express';
+import {
+  createApp as createAppFromFactory,
+  AppFeatures,
+  CreateAppOptions as FactoryOptions,
+} from './app-factory';
 
-const app: Application = express();
+export interface CreateAppOptions {
+  includeErrorHandlers?: boolean;
+  /** Per-flag overrides on top of the hackathon defaults. Mainly for tests. */
+  features?: Partial<AppFeatures>;
+}
 
-app.use(express.json());
-app.use(cors({ origin: true }));
-app.use(helmet());
-app.use(morgan('combined'));
+export function createApp(options: CreateAppOptions = {}): Application {
+  const factoryOptions: FactoryOptions = {
+    ...options,
+    mode: 'hackathon',
+  };
+  return createAppFromFactory(factoryOptions);
+}
 
-app.use('/api', apiRateLimiter);
-app.use('/api', writeRateLimiter);
-app.use('/api', healthRoutes);
-app.use('/api', statsRoutes);
-app.use('/api/rounds', roundsRoutes);
-app.use('/api/leaderboard', leaderboardRoutes);
-app.use('/api', routes);
-
+const app = createApp();
 export default app;

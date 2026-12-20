@@ -1,8 +1,18 @@
-import { Server as SocketIOServer } from 'socket.io';
 import { DispatchChannel } from '@prisma/client';
 import logger from '../utils/logger';
+import { toDecimalString } from '../utils/decimal.util';
 import deadLetterQueueService from './dead-letter-queue.service';
 import { websocketEmitsTotal } from '../metrics/application.metrics';
+import config from '../config';
+import { prisma } from '../lib/prisma';
+import type {
+  BetAcceptedPayload,
+  ServerToClientEvents,
+  TypedServer,
+} from '../types/socket-events';
+import { serializeRoundUpdatePayload } from '../serializers/monetary.serializer';
+
+export type { BetAcceptedPayload };
 
 /**
  * Centralized event names so DLQ replay can map a stored `eventName` back
@@ -11,30 +21,53 @@ import { websocketEmitsTotal } from '../metrics/application.metrics';
 export const WebSocketEvents = {
   RoundStarted: 'round:started',
   PredictionPlaced: 'prediction:placed',
+  BetAccepted: 'bet:accepted',
   RoundResolved: 'round:resolved',
   PriceUpdate: 'price:update',
   ChatMessage: 'chat:message',
   NotificationNew: 'notification:new',
   NotificationUnreadCount: 'notification:unread-count',
+  RoundUpdate: 'round_update',
+  PriceUpdateV2: 'price_update',
+  BetConfirmed: 'bet:confirmed',
+  BetResolved: 'bet:resolved',
+  BetFailed: 'bet:failed',
 } as const;
 
-export type WebSocketEventName =
-  (typeof WebSocketEvents)[keyof typeof WebSocketEvents];
+type EventPayloadMap = {
+  [K in keyof ServerToClientEvents]: Parameters<ServerToClientEvents[K]>[0];
+};
 
-interface SafeEmitInput {
+type WebSocketEventName = keyof EventPayloadMap;
+
+/** Payload for live bet acceptance broadcasts (Issue #376). */
+interface SafeEmitInput<E extends WebSocketEventName> {
   room: string;
-  event: WebSocketEventName;
-  payload: any;
+  event: E;
+  payload: EventPayloadMap[E];
   userId?: string | null;
 }
 
-class WebSocketService {
-  private io: SocketIOServer | null = null;
+export class WebSocketService {
+  private static _singleton = new WebSocketService();
+  private io: TypedServer | null = null;
+
+  static get instance(): WebSocketService {
+    return WebSocketService._singleton;
+  }
+
+  static emitRoundUpdate(round: any): void {
+    WebSocketService.instance.emitRoundUpdate(round);
+  }
+
+  static emitPriceUpdate(payload: { asset: string; price: number | string }): void {
+    WebSocketService.instance.emitPriceUpdate(payload.asset, payload.price);
+  }
 
   /**
    * Initialize the WebSocket service with Socket.IO instance
    */
-  initialize(io: SocketIOServer): void {
+  initialize(io: TypedServer): void {
     this.io = io;
     logger.info("WebSocket service initialized");
   }
@@ -42,7 +75,7 @@ class WebSocketService {
   /**
    * Get the Socket.IO instance
    */
-  getIO(): SocketIOServer | null {
+  getIO(): TypedServer | null {
     return this.io;
   }
 
@@ -52,11 +85,10 @@ class WebSocketService {
    * replayed (Issue #193). Never throws — emits are fire-and-forget on the
    * caller's hot path.
    */
-  private safeEmit(input: SafeEmitInput): void {
+  private safeEmit<E extends WebSocketEventName>(input: SafeEmitInput<E>): void {
     if (!this.io) {
       logger.warn(`WebSocket not initialized, cannot emit ${input.event}`);
       websocketEmitsTotal.inc({ event: input.event, outcome: 'unavailable' });
-      // fire-and-forget — DLQ helper swallows its own errors
       void deadLetterQueueService.record({
         channel: DispatchChannel.WEBSOCKET_EMIT,
         eventName: input.event,
@@ -68,7 +100,7 @@ class WebSocketService {
     }
 
     try {
-      this.io.to(input.room).emit(input.event, input.payload);
+      (this.io.to(input.room).emit as any)(input.event, input.payload);
       websocketEmitsTotal.inc({ event: input.event, outcome: 'success' });
     } catch (err) {
       logger.error(`Failed to emit ${input.event}`, { error: err });
@@ -103,7 +135,7 @@ class WebSocketService {
     if (!room) {
       throw new Error('Missing room for websocket replay');
     }
-    this.io.to(room).emit(eventName, data);
+    (this.io.to(room).emit as (event: string, data: unknown) => void)(eventName, data);
   }
 
   /**
@@ -121,6 +153,9 @@ class WebSocketService {
     };
     this.safeEmit({ room: 'round', event: WebSocketEvents.RoundStarted, payload });
     logger.info(`Emitted round:started for round ${round.id}`);
+
+    // Also emit the real-time round_update event
+    this.emitRoundUpdate(round);
   }
 
   /**
@@ -139,6 +174,34 @@ class WebSocketService {
   }
 
   /**
+   * Emit when a bet is accepted (stub or on-chain). Broadcasts to the
+   * general `round` room and, when known, to `round:{roundId}`.
+   * Used by both the full server (`initializeSocket` → this service) and
+   * the hackathon entrypoint (`initWebSocket` → same service).
+   */
+  emitBetAccepted(payload: BetAcceptedPayload): void {
+    const normalizedPayload: BetAcceptedPayload = {
+      ...payload,
+      amount: toDecimalString(payload.amount) ?? String(payload.amount),
+    };
+    this.safeEmit({
+      room: 'round',
+      event: WebSocketEvents.BetAccepted,
+      payload: normalizedPayload,
+    });
+    if (normalizedPayload.roundId) {
+      this.safeEmit({
+        room: `round:${normalizedPayload.roundId}`,
+        event: WebSocketEvents.BetAccepted,
+        payload: normalizedPayload,
+      });
+    }
+    logger.info(
+      `Emitted bet:accepted for address=${normalizedPayload.address} mode=${normalizedPayload.mode} state=${normalizedPayload.state}`,
+    );
+  }
+
+  /**
    * Emit event when a round is resolved
    */
   emitRoundResolved(round: any): void {
@@ -153,18 +216,65 @@ class WebSocketService {
     };
     this.safeEmit({ room: 'round', event: WebSocketEvents.RoundResolved, payload });
     logger.info(`Emitted round:resolved for round ${round.id}`);
+
+    // Also emit the real-time round_update event
+    this.emitRoundUpdate(round);
   }
 
   /**
-   * Emit price update event
+   * Emit real-time round status and pool updates to general and round-specific rooms
    */
-  emitPriceUpdate(asset: string, price: number | string): void {
+  emitRoundUpdate(round: any): void {
+    const payload = serializeRoundUpdatePayload(round as Record<string, unknown>);
+
+    // Broadcast to general 'round' room
+    this.safeEmit({ room: 'round', event: WebSocketEvents.RoundUpdate, payload });
+
+    // Broadcast to specific round room
+    this.safeEmit({ room: `round:${round.id}`, event: WebSocketEvents.RoundUpdate, payload });
+    logger.info(`Emitted round_update for round ${round.id}`);
+  }
+
+  /**
+   * Emit price update event to general room and each active round's room
+   */
+  async emitPriceUpdate(asset: string, price: number | string): Promise<void> {
     const payload = {
       asset,
       price,
       timestamp: new Date().toISOString(),
     };
+    
+    // Broadcast legacy event to general room
     this.safeEmit({ room: 'round', event: WebSocketEvents.PriceUpdate, payload });
+
+    // Broadcast new real-time price update to general room
+    this.safeEmit({ room: 'round', event: WebSocketEvents.PriceUpdateV2, payload });
+
+    // In demo mode, clients join explicit round rooms; skip Prisma round lookup.
+    if (config.app.socketDemoMode) {
+      // Broadcast to every existing round room so demo clients that joined a
+      // specific room still receive live ticks, without needing a DB query.
+      for (const room of (this.io?.of('/').adapter.rooms.keys() ?? [])) {
+        if (room.startsWith('round:')) {
+          this.safeEmit({ room, event: WebSocketEvents.PriceUpdateV2, payload });
+        }
+      }
+      return;
+    }
+
+    // Broadcast price update to room per active round
+    try {
+      const activeRounds = await prisma.round.findMany({
+        where: { status: 'ACTIVE' },
+        select: { id: true },
+      });
+      for (const r of activeRounds) {
+        this.safeEmit({ room: `round:${r.id}`, event: WebSocketEvents.PriceUpdateV2, payload });
+      }
+    } catch (err) {
+      logger.error('Failed to broadcast price_update to active round rooms:', err);
+    }
   }
 
   /**
@@ -215,4 +325,4 @@ class WebSocketService {
   }
 }
 
-export default new WebSocketService();
+export default WebSocketService.instance;

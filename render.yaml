@@ -1,12 +1,70 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+#
+# Two profiles:
+#   1. xelma-backend-hackathon  – demo server, no database required (npm run start:hackathon)
+#   2. xelma-backend            – production full backend with Prisma, Soroban, schedulers (npm start)
+#
+# Pick one when creating the Render service.  The "Hackathon" profile is the
+# simpler option for quick demos; the "Production" profile matches the full
+# runtime described in the README.
+#
+# `npm start` (no args) runs the production entrypoint (dist/index.js) to
+# match the "xelma-backend" Render service below. The hackathon demo has its
+# own explicit script — `npm run start:hackathon` — so contributors and the
+# hackathon Render service never accidentally boot the wrong server.
+
 services:
+  # ── Hackathon Demo ──────────────────────────────────────────────────────
+  # Runs dist/server.js (src/server.ts → src/app.ts) with mock-data support.
+  # No PostgreSQL migrations required — DATA_MODE=mock uses in-process data.
+  # Verify deploys with: SMOKE_PROFILE=hackathon node scripts/smoke-test.js <url>
   - type: web
-    name: xelma-backend
+    name: xelma-backend-hackathon
     env: node
     region: oregon
     plan: free
     nodeVersion: "22"
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:hackathon
+    healthCheckPath: /api/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: JWT_SECRET
+        sync: false
+      # No DATABASE_URL needed — DATA_MODE=mock uses in-process data
+      - key: DATA_MODE
+        value: mock
+      - key: ENABLE_MULTIPLAYER_SOCIAL
+        value: "true"
+      - key: CLIENT_URL
+        sync: false
+      - key: COINGECKO_API_URL
+        value: https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd
+      # Canonical Soroban names (aliases STELLAR_RPC_URL / CONTRACT_ID also accepted)
+      - key: SOROBAN_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: SOROBAN_CONTRACT_ID
+        sync: false
+
+  # ── Production (Full Backend) ───────────────────────────────────────────
+  # Runs dist/index.js (src/index.ts) – the complete application with
+  # Prisma ORM, Soroban contract integration, cron schedulers, price oracle,
+  # WebSocket broadcasting, and all API routes including admin/monitoring.
+  #
+  # Requires a PostgreSQL database.  Migrations are applied automatically
+  # during the build phase.
+  - type: web
+    name: xelma-backend
+    env: node
+    region: oregon
+    plan: starter
+    nodeVersion: "22"
     buildCommand: npm ci && npm run build && npx prisma generate && npx prisma migrate deploy
     startCommand: npm start
+    healthCheckPath: /health/ready
     envVars:
       - key: NODE_ENV
         value: production
@@ -18,6 +76,10 @@ services:
         sync: false
       - key: JWT_EXPIRY
         value: 7d
+      # Prometheus scrape auth for GET /metrics. Set a strong secret and point
+      # Prometheus at https://<service>/metrics with Authorization: Bearer <token>.
+      - key: METRICS_SCRAPE_TOKEN
+        sync: false
       - key: CLIENT_URL
         sync: false
       - key: XELMA_API_KEY
@@ -32,3 +94,17 @@ services:
         sync: false
       - key: SOROBAN_ORACLE_SECRET
         sync: false
+      - key: ROUND_SCHEDULER_ENABLED
+        value: "false"
+      - key: ROUND_SCHEDULER_MODE
+        value: UP_DOWN
+      - key: API_ONLY
+        value: "false"
+      - key: ORACLE_POLLING_INTERVAL_MS
+        value: "10000"
+      - key: ORACLE_REQUEST_TIMEOUT_MS
+        value: "5000"
+      - key: ORACLE_MAX_RETRIES
+        value: "3"
+      - key: ORACLE_STALENESS_THRESHOLD_MS
+        value: "60000"

@@ -17,10 +17,49 @@
         "scheme": "bearer",
         "bearerFormat": "JWT",
         "description": "Paste a JWT like: Bearer <token>"
+      },
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "JWT access token obtained from POST /api/auth/connect. Send it as `Authorization: Bearer <token>`. Tokens carry the claims in #/components/schemas/JwtPayload. Verification uses the standard JWT `exp` check with no additional clock-skew tolerance, so client and server clocks must be kept in sync (NTP). A token is rejected as soon as `exp` passes; refresh or re-authenticate before then."
       }
     },
     "schemas": {
       "ErrorResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseErrorResponse"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "details": {
+                "type": "array",
+                "description": "Field-level validation details (present on validation errors only)",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "example": "walletAddress"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "walletAddress is required"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "BaseErrorResponse": {
         "type": "object",
         "description": "Standard error response returned by all API endpoints on failure.",
         "properties": {
@@ -38,27 +77,6 @@
             "type": "string",
             "description": "Machine-readable error code for programmatic handling",
             "example": "VALIDATION_ERROR"
-          },
-          "details": {
-            "type": "array",
-            "description": "Field-level validation details (present on validation errors only)",
-            "items": {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "type": "string",
-                  "example": "walletAddress"
-                },
-                "message": {
-                  "type": "string",
-                  "example": "walletAddress is required"
-                }
-              },
-              "required": [
-                "field",
-                "message"
-              ]
-            }
           }
         },
         "required": [
@@ -66,6 +84,98 @@
           "message",
           "code"
         ]
+      },
+      "NotFoundResponse": {
+        "type": "object",
+        "description": "Standard 404 Not Found error response returned when an endpoint or resource is not found.",
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "NotFoundError",
+            "description": "Error type name"
+          },
+          "message": {
+            "type": "string",
+            "example": "Route GET /api/unknown not found",
+            "description": "Human-readable description of the missing route or resource"
+          },
+          "code": {
+            "type": "string",
+            "example": "NOT_FOUND",
+            "description": "Machine-readable error code"
+          },
+          "path": {
+            "type": "string",
+            "example": "/api/unknown",
+            "description": "Request path that was not found"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the 404 occurred"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "Optional incoming or assigned correlation request ID"
+          }
+        },
+        "required": [
+          "error",
+          "message",
+          "code",
+          "path",
+          "timestamp"
+        ]
+      },
+      "PaginationMeta": {
+        "type": "object",
+        "description": "Standard pagination metadata returned with paginated collections.",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size limit requested or defaulted",
+            "example": 20
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Offset into the total collection (offset pagination mode)",
+            "example": 0
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total number of items in the collection",
+            "example": 100
+          },
+          "totalPages": {
+            "type": "integer",
+            "description": "Total number of pages given limit and total",
+            "example": 5
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Opaque cursor token for cursor-based pagination",
+            "example": "eyJpZCI6MTIzLCJjcmVhdGVkQXQiOiIyMDI2LTAxLTAxVDAwOjAwOjAwLjAwMFoifQ=="
+          },
+          "hasNextPage": {
+            "type": "boolean",
+            "description": "Whether another page of records exists",
+            "example": true
+          }
+        }
+      },
+      "MoneyAmount": {
+        "type": "string",
+        "description": "Canonical monetary amount: a Decimal(20,8) serialized as a string with exactly 8 fractional digits. Never a JSON number — IEEE-754 floats cannot represent stroop-scale values safely.",
+        "pattern": "^-?\\d+\\.\\d{8}$",
+        "example": "1000.33333333"
+      },
+      "NullableMoneyAmount": {
+        "type": "string",
+        "nullable": true,
+        "description": "Optional monetary amount. Null when the value is unset (e.g. unresolved payout or end price).",
+        "pattern": "^-?\\d+\\.\\d{8}$",
+        "example": "15.50000000"
       },
       "RateLimitResponse": {
         "allOf": [
@@ -79,13 +189,55 @@
           "code": "RATE_LIMIT_EXCEEDED"
         }
       },
+      "JwtPayload": {
+        "type": "object",
+        "description": "Signed JWT claims. `exp` is the standard expiry claim in seconds since the Unix epoch. There is no explicit clock-skew tolerance, so keep client/server clocks synchronized and refresh before `exp`.",
+        "required": [
+          "userId",
+          "walletAddress",
+          "role"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Internal user id this token was issued for.",
+            "example": "2f7a0f7e-7c1f-4b0e-9a1d-6e9c1f2a3b4c"
+          },
+          "walletAddress": {
+            "type": "string",
+            "description": "Stellar Ed25519 public key the user signed in with.",
+            "example": "GDRHOLGIIVOGHNURCNVVGUXBUJCVTSKH2V7ACB4E4ZOR7KC3XGIBK5CT"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "ADMIN",
+              "ORACLE"
+            ],
+            "description": "Role recorded when the token was issued.",
+            "example": "USER"
+          },
+          "iat": {
+            "type": "integer",
+            "description": "Standard issued-at claim, seconds since the Unix epoch.",
+            "example": 1799900000
+          },
+          "exp": {
+            "type": "integer",
+            "description": "Standard expiry claim, seconds since the Unix epoch. Tokens are rejected once this time passes; no extra clock-skew grace is applied.",
+            "example": 1799999999
+          }
+        }
+      },
       "AuthChallengeRequest": {
         "type": "object",
         "properties": {
           "walletAddress": {
             "type": "string",
-            "description": "Stellar wallet public key (G...)",
-            "example": "GBRPYHIL2C2V3F5YQZ4H6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B"
+            "description": "Stellar wallet public key (G...). Must decode as a valid Ed25519 StrKey.",
+            "example": "GB2IKI5ONW2CQBD7WX4I76B5V65KQNEEVBLFYSYPC4IMHENDNBR5AYUN"
           }
         },
         "required": [
@@ -95,10 +247,21 @@
       },
       "AuthChallengeResponse": {
         "type": "object",
+        "description": "SEP-10-style challenge. `challenge` is a human-readable message that includes Domain and Home Domain for wallet UX / anti-phishing. `domain`/`homeDomain` duplicate the embedded domains for convenience. Legacy `xelma_auth_*` challenges are still accepted on verify for backward compatibility.",
         "properties": {
           "challenge": {
             "type": "string",
-            "example": "random-challenge-string"
+            "example": "Xelma Authentication\nDomain: xelma.io\nHome Domain: xelma.io\nAddress: GBRPYHIL2C2V3F5YQZ4H6J7K8L9M0N1O2P3Q4R5S6T7U8V9W0X1Y2Z3A4B\nNonce: ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12\nIssued At: 2026-09-01T00:00:00.000Z\nVersion: 1\nTimestamp: 1725148800000"
+          },
+          "domain": {
+            "type": "string",
+            "example": "xelma.io",
+            "description": "SEP-10 web_auth_domain style"
+          },
+          "homeDomain": {
+            "type": "string",
+            "example": "xelma.io",
+            "description": "SEP-10 home_domain style"
           },
           "expiresAt": {
             "type": "string",
@@ -116,7 +279,8 @@
         "properties": {
           "walletAddress": {
             "type": "string",
-            "description": "Stellar wallet public key (G...)"
+            "description": "Stellar wallet public key (G...)",
+            "example": "GDRHOLGIIVOGHNURCNVVGUXBUJCVTSKH2V7ACB4E4ZOR7KC3XGIBK5CT"
           },
           "challenge": {
             "type": "string",
@@ -174,17 +338,79 @@
         ],
         "additionalProperties": false
       },
+      "LeaderboardEntry": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "walletAddress": {
+            "type": "string"
+          },
+          "totalEarnings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "totalPredictions": {
+            "type": "integer"
+          },
+          "accuracy": {
+            "type": "number"
+          },
+          "modeStats": {
+            "type": "object",
+            "properties": {
+              "upDown": {
+                "type": "object",
+                "properties": {
+                  "wins": {
+                    "type": "integer"
+                  },
+                  "losses": {
+                    "type": "integer"
+                  },
+                  "earnings": {
+                    "$ref": "#/components/schemas/MoneyAmount"
+                  },
+                  "accuracy": {
+                    "type": "number"
+                  }
+                }
+              },
+              "legends": {
+                "type": "object",
+                "properties": {
+                  "wins": {
+                    "type": "integer"
+                  },
+                  "losses": {
+                    "type": "integer"
+                  },
+                  "earnings": {
+                    "$ref": "#/components/schemas/MoneyAmount"
+                  },
+                  "accuracy": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "LeaderboardResponse": {
         "type": "object",
         "properties": {
           "leaderboard": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/LeaderboardEntry"
             }
           },
           "userPosition": {
-            "type": "object",
+            "$ref": "#/components/schemas/LeaderboardEntry",
             "nullable": true
           },
           "totalUsers": {
@@ -200,6 +426,51 @@
           "lastUpdated"
         ],
         "additionalProperties": true
+      },
+      "UserBalanceResponse": {
+        "type": "object",
+        "properties": {
+          "balance": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          }
+        },
+        "required": [
+          "balance"
+        ]
+      },
+      "UserStatsResponse": {
+        "type": "object",
+        "properties": {
+          "totalPredictions": {
+            "type": "integer"
+          },
+          "correctPredictions": {
+            "type": "integer"
+          },
+          "totalEarnings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "upDownEarnings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "legendsEarnings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "pendingWinnings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          }
+        }
+      },
+      "PredictionResponse": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "payout": {
+            "$ref": "#/components/schemas/NullableMoneyAmount"
+          }
+        }
       },
       "RoundResponse": {
         "type": "object",
@@ -225,12 +496,14 @@
             ]
           },
           "startPrice": {
-            "type": "string",
-            "description": "Decimal string"
+            "$ref": "#/components/schemas/MoneyAmount"
           },
           "endPrice": {
-            "type": "string",
-            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NullableMoneyAmount"
+              }
+            ],
             "description": "Decimal string (set on resolution)"
           },
           "startTime": {
@@ -248,12 +521,10 @@
             "description": "Timestamp of resolution"
           },
           "poolUp": {
-            "type": "string",
-            "description": "Decimal string"
+            "$ref": "#/components/schemas/MoneyAmount"
           },
           "poolDown": {
-            "type": "string",
-            "description": "Decimal string"
+            "$ref": "#/components/schemas/MoneyAmount"
           },
           "sorobanRoundId": {
             "type": "string",
@@ -291,9 +562,7 @@
             "description": "Exclusive upper bound of the range (inclusive only for the final configured range)"
           },
           "pool": {
-            "type": "number",
-            "description": "Current total staked amount in this range",
-            "example": 125.5
+            "$ref": "#/components/schemas/MoneyAmount"
           }
         },
         "required": [
@@ -301,6 +570,134 @@
           "max"
         ],
         "additionalProperties": false
+      },
+      "PriceResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "BTC": {
+                "type": "number",
+                "example": 67420.12
+              },
+              "ETH": {
+                "type": "number",
+                "example": 3241.55
+              },
+              "XLM": {
+                "type": "number",
+                "example": 0.2891
+              },
+              "stale": {
+                "type": "boolean",
+                "example": false
+              },
+              "lastUpdatedAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              }
+            },
+            "required": [
+              "BTC",
+              "ETH",
+              "XLM",
+              "stale",
+              "lastUpdatedAt"
+            ]
+          }
+        },
+        "required": [
+          "success",
+          "data"
+        ]
+      },
+      "MultiAssetPriceResponse": {
+        "type": "object",
+        "description": "Multi-asset spot prices from GET /api/prices. Not interchangeable with XlmOraclePriceResponse from GET /api/price.",
+        "properties": {
+          "BTC": {
+            "type": "number",
+            "example": 67420.12
+          },
+          "ETH": {
+            "type": "number",
+            "example": 3241.55
+          },
+          "XLM": {
+            "type": "number",
+            "example": 0.2891
+          },
+          "stale": {
+            "type": "boolean",
+            "example": false
+          },
+          "lastUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "BTC",
+          "ETH",
+          "XLM",
+          "stale",
+          "lastUpdatedAt"
+        ]
+      },
+      "XlmOraclePriceResponse": {
+        "type": "object",
+        "description": "Single-asset XLM oracle snapshot from GET /api/price. Not interchangeable with MultiAssetPriceResponse from GET /api/prices.",
+        "properties": {
+          "asset": {
+            "type": "string",
+            "enum": [
+              "XLM"
+            ],
+            "example": "XLM"
+          },
+          "price_usd": {
+            "type": "string",
+            "nullable": true,
+            "description": "XLM/USD as a precise decimal string (null if oracle has no sample yet)",
+            "example": "0.28910000"
+          },
+          "stale": {
+            "type": "boolean",
+            "example": false
+          },
+          "provider": {
+            "type": "string",
+            "nullable": true,
+            "example": "coingecko"
+          },
+          "lastUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true,
+            "example": "live"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "asset",
+          "price_usd",
+          "stale",
+          "timestamp"
+        ]
       }
     }
   },
@@ -340,15 +737,2363 @@
     {
       "name": "Admin",
       "description": "Administrative and operational endpoints"
+    },
+    {
+      "name": "prices",
+      "description": "Price feeds. GET /api/price is the XLM oracle; GET /api/prices is the multi-asset ticker — different payloads, not aliases."
     }
   ],
   "paths": {
-    "/api/admin/cors-diagnostics": {
+    "/api/user/{address}/stats": {
       "get": {
-        "summary": "Resolved CORS origin allowlist for HTTP and Socket.IO",
-        "description": "Returns the effective CORS configuration that this process is\nenforcing right now, so operators can debug origin-mismatch\nerrors against frontends without needing shell access.\nAdmin only. Exposes only the resolved allowlist plus the\nconfig-shaping env vars (`NODE_ENV`, `CLIENT_URL`,\n`ALLOWED_ORIGINS`). No secrets are returned, and an optional\n`?origin=` query parameter reports whether that origin would\nbe accepted.\n",
+        "summary": "Return per-wallet stats for a Stellar address",
+        "description": "Returns user stats from the Soroban contract when configured (SOROBAN_CONTRACT_ID set). Falls back to the database / mock data when Soroban is unavailable — the fallback path is documented in src/services/soroban.service.ts FAILURE POLICY.\n",
         "tags": [
-          "Admin"
+          "user"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Wallet-specific stats matching production profile contract",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "stats": {
+                      "type": "object",
+                      "properties": {
+                        "totalWins": {
+                          "type": "integer"
+                        },
+                        "totalLosses": {
+                          "type": "integer"
+                        },
+                        "currentStreak": {
+                          "type": "integer"
+                        },
+                        "pendingWinnings": {
+                          "$ref": "#/components/schemas/MoneyAmount"
+                        },
+                        "isRegistered": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "profile": {
+                      "type": "object",
+                      "properties": {
+                        "balance": {
+                          "$ref": "#/components/schemas/MoneyAmount"
+                        },
+                        "xp": {
+                          "type": "integer"
+                        },
+                        "rankTitle": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid wallet address"
+          }
+        }
+      }
+    },
+    "/api/tournaments": {
+      "get": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "List tournaments",
+        "description": "Supports optional mode and status filters with offset pagination.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mode",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "UP_DOWN",
+                "LEGENDS"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "UPCOMING",
+                "ACTIVE",
+                "COMPLETED",
+                "CANCELLED"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated tournament list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Tournament"
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "pagination": {
+                          "type": "object",
+                          "required": [
+                            "limit",
+                            "offset",
+                            "total"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "offset": {
+                              "type": "integer"
+                            },
+                            "total": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid mode or status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Create a tournament (start of the saga lifecycle)",
+        "description": "Starts the tournament saga at UPCOMING. Subsequent lifecycle steps\n(join -> lock -> settle -> payout) are validated exclusively in the\nservice layer, not in this route, so out-of-order requests fail with a\nstructured bad-state rejection. Requires authentication.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "description",
+                  "mode",
+                  "entryFee",
+                  "prizePool",
+                  "maxParticipants",
+                  "startTime",
+                  "endTime",
+                  "rounds"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "UP_DOWN",
+                      "LEGENDS"
+                    ]
+                  },
+                  "entryFee": {
+                    "type": "string"
+                  },
+                  "prizePool": {
+                    "type": "string"
+                  },
+                  "maxParticipants": {
+                    "type": "integer"
+                  },
+                  "startTime": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "endTime": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rounds": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tournament created"
+          },
+          "400": {
+            "description": "Invalid tournament parameters"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Lifecycle violation"
+          }
+        }
+      }
+    },
+    "/api/tournaments/{id}/lock": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Lock a tournament (close the join window)",
+        "description": "Transitions the tournament UPCOMING -> ACTIVE, freezing registration\nbefore rounds begin. Validated by the saga state machine in the service.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tournament locked"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Tournament not found"
+          },
+          "409": {
+            "description": "Lifecycle violation (e.g. locking a COMPLETED tournament)"
+          }
+        }
+      }
+    },
+    "/api/tournaments/{id}/settle": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Settle a tournament and pay out winners",
+        "description": "Transitions the tournament ACTIVE -> COMPLETED and distributes the prize\npool deterministically based on the tied round leaderboard. The settle +\npayout is atomic and validated by the saga state machine.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Settlement completed with winner allocations"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Tournament not found"
+          },
+          "409": {
+            "description": "Lifecycle violation (e.g. settling an un-locked tournament)"
+          }
+        }
+      }
+    },
+    "/api/tournaments/{id}/cancel": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Cancel a tournament",
+        "description": "Transitions the tournament UPCOMING/ACTIVE -> CANCELLED. Terminal\nsuppression: a COMPLETED tournament cannot be cancelled. Validated by\nthe saga state machine in the service layer.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tournament cancelled"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Tournament not found"
+          },
+          "409": {
+            "description": "Lifecycle violation (e.g. cancelling a COMPLETED tournament)"
+          }
+        }
+      }
+    },
+    "/api/stats": {
+      "get": {
+        "summary": "Platform statistics",
+        "description": "Returns aggregated platform counters for the landing page.",
+        "tags": [
+          "stats"
+        ],
+        "responses": {
+          "200": {
+            "description": "Platform stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformStatsResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to retrieve stats"
+          }
+        }
+      }
+    },
+    "/api/rounds": {
+      "get": {
+        "summary": "List active prediction rounds",
+        "description": "Returns active rounds. Delegates to shared round service with Soroban → Database → Mock fallback.",
+        "tags": [
+          "rounds"
+        ],
+        "responses": {
+          "200": {
+            "description": "Active rounds with source metadata"
+          }
+        }
+      }
+    },
+    "/api/rounds/start": {
+      "post": {
+        "summary": "Start a new prediction round",
+        "description": "Admin-only. Starts a new round for a given mode, start price, and duration.\\n\n`mode: 0` starts an UP_DOWN round; `mode: 1` starts a LEGENDS round, which\nrequires at least two non-overlapping `priceRanges`. The server rejects a\nsecond start while a round is already active.\\n\nRequires an Admin JWT (`403` for USER/ORACLE tokens) and is rate limited\nper IP; on limit it responds `429` with a `Retry-After` header.\n",
+        "tags": [
+          "rounds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "integer",
+                    "description": "0 (UP_DOWN) or 1 (LEGENDS)",
+                    "enum": [
+                      0,
+                      1
+                    ]
+                  },
+                  "startPrice": {
+                    "type": "number",
+                    "description": "Starting price (must be > 0)"
+                  },
+                  "duration": {
+                    "type": "integer",
+                    "description": "Duration in seconds (must be > 0)"
+                  },
+                  "priceRanges": {
+                    "type": "array",
+                    "description": "Optional LEGENDS-only custom ranges (min 2, must not overlap)",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "min": {
+                          "type": "number"
+                        },
+                        "max": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "min",
+                        "max"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "mode",
+                  "startPrice",
+                  "duration"
+                ]
+              },
+              "examples": {
+                "upDown": {
+                  "summary": "Minimal UP_DOWN round",
+                  "value": {
+                    "mode": 0,
+                    "startPrice": 0.23,
+                    "duration": 60
+                  }
+                },
+                "legends": {
+                  "summary": "LEGENDS round with custom ranges",
+                  "value": {
+                    "mode": 1,
+                    "startPrice": 0.23,
+                    "duration": 120,
+                    "priceRanges": [
+                      {
+                        "min": 0.2,
+                        "max": 0.22
+                      },
+                      {
+                        "min": 0.22,
+                        "max": 0.24
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Round started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "round"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "round": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "mode",
+                        "status",
+                        "startTime",
+                        "endTime",
+                        "startPrice"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "UP_DOWN",
+                            "LEGENDS"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ACTIVE",
+                            "LOCKED",
+                            "RESOLVED"
+                          ]
+                        },
+                        "startTime": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "endTime": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "startPrice": {
+                          "type": "string",
+                          "description": "Decimal(20",
+                          "8) string": null
+                        },
+                        "priceRanges": {
+                          "type": "array",
+                          "nullable": true,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "number"
+                              },
+                              "max": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad mode, non-positive price/duration, overlapping LEGENDS ranges)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "Validation error",
+                  "message": "Invalid start price",
+                  "code": "VALIDATION_ERROR",
+                  "path": "/api/rounds/start"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No token provided"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not an Admin",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Admin access required"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict - an active round already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many round-start requests from this IP",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X POST \"$API_BASE_URL/api/rounds/start\" \\\\\n  -H \"Authorization: Bearer $ADMIN_TOKEN\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\"mode\":0,\"startPrice\":0.23,\"duration\":60}'\n"
+          }
+        ]
+      }
+    },
+    "/api/rounds/{id}": {
+      "get": {
+        "summary": "Get a round by ID",
+        "tags": [
+          "rounds"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Round found"
+          },
+          "404": {
+            "description": "Round not found"
+          }
+        }
+      }
+    },
+    "/api/rounds/{id}/bet": {
+      "post": {
+        "summary": "Place a bet on a specific round",
+        "description": "Round-scoped bet placement. The body shape selects the bet kind: a `side` places an UP/DOWN bet, a `predictedPrice` places a Precision bet. Runs through the same BetService execution path as `/api/bets/*`, so `BET_STUB_MODE` decides between recording a stub bet and submitting to Soroban, and on-chain failures surface as structured errors.\n",
+        "tags": [
+          "rounds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bet recorded (stub) or placed on-chain"
+          },
+          "400": {
+            "description": "Validation error, or round mode does not match the bet kind"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Wallet address mismatch"
+          },
+          "404": {
+            "description": "Round not found"
+          },
+          "409": {
+            "description": "Idempotency key conflict"
+          }
+        }
+      }
+    },
+    "/api/rounds/{id}/resolve": {
+      "post": {
+        "summary": "Resolve a round with the final price",
+        "description": "Oracle-only. Resolves the round and computes winners.",
+        "tags": [
+          "rounds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "finalPrice": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "finalPrice"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Round resolved"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Round not found"
+          }
+        }
+      }
+    },
+    "/api/rounds/{id}/cancel": {
+      "post": {
+        "summary": "Cancel a round and refund its participants",
+        "description": "Admin-only. Cancels an ACTIVE or LOCKED round and refunds every settled participant inside a single database transaction, writing the matching outbox events atomically. Idempotent: cancelling an already-CANCELLED round returns `already_cancelled` without refunding anyone. A RESOLVED round cannot be cancelled.\n",
+        "tags": [
+          "rounds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Round cancelled (or already cancelled)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "already_cancelled"
+                      ]
+                    },
+                    "refundedCount": {
+                      "type": "integer"
+                    },
+                    "refundedTotal": {
+                      "type": "string",
+                      "description": "XLM amount as a decimal string"
+                    },
+                    "round": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Forbidden - caller is not an Admin"
+          },
+          "404": {
+            "description": "Round not found"
+          },
+          "409": {
+            "description": "Conflict - round is already resolved or not cancellable"
+          }
+        }
+      }
+    },
+    "/api/rounds/{id}/simulate": {
+      "post": {
+        "summary": "Simulate a round resolution (Non-Production QA Endpoint)",
+        "description": "Simulates payout distribution for a round WITHOUT placing real bets or mutating the round. This is a QA/admin-only endpoint and must not be enabled on production builds. It is gated by the ENABLE_SIMULATION environment variable (default: false): when the flag is off the route returns 403 in EVERY environment, including development and test. When the flag is on, the caller must present an ADMIN bearer token (`Authorization: Bearer <JWT>`).\n",
+        "tags": [
+          "rounds"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "description": "Round ID to simulate",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "finalPrice": {
+                    "type": "number",
+                    "description": "Hypothetical final price used to compute winners"
+                  }
+                },
+                "required": [
+                  "finalPrice"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Simulation results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "roundId": {
+                      "type": "string"
+                    },
+                    "simulatedPrice": {
+                      "type": "number"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "UP_DOWN",
+                        "LEGENDS"
+                      ]
+                    },
+                    "startPrice": {
+                      "type": "number"
+                    },
+                    "winningSide": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "UP",
+                        "DOWN"
+                      ]
+                    },
+                    "winningRange": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "min": {
+                          "type": "number"
+                        },
+                        "max": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "predictions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "won": {
+                            "type": "boolean",
+                            "nullable": true
+                          },
+                          "payout": {
+                            "type": "number"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "side": {
+                            "type": "string",
+                            "nullable": true,
+                            "enum": [
+                              "UP",
+                              "DOWN"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "totalPredictions": {
+                          "type": "integer"
+                        },
+                        "winners": {
+                          "type": "integer"
+                        },
+                        "losers": {
+                          "type": "integer"
+                        },
+                        "refunded": {
+                          "type": "integer"
+                        },
+                        "totalPayout": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error - finalPrice missing"
+          },
+          "401": {
+            "description": "Unauthorized - missing or invalid bearer token"
+          },
+          "403": {
+            "description": "Forbidden - simulation disabled (ENABLE_SIMULATION=false) or caller is not an admin"
+          },
+          "404": {
+            "description": "Round not found"
+          }
+        }
+      }
+    },
+    "/api/prices": {
+      "get": {
+        "summary": "Multi-asset USD prices (BTC, ETH, XLM)",
+        "description": "**Hackathon/demo price endpoint. Do not confuse with production `GET /api/price`.**\n\nReturns BTC, ETH, and XLM spot prices (CoinGecko with a 30-second cache,\nor mock data when `DATA_MODE=mock`). Wrapped in the standard\n`{ success: true, data }` envelope — the same handler and envelope the\nproduction app serves on this path.\n\n| Path | App | Purpose |\n|------|-----|---------|\n| `GET /api/prices` | Hackathon + production | Multi-asset ticker |\n| `GET /api/price` | Production only | Single-asset XLM oracle |\n\nThe hackathon app does **not** serve `/api/price`. Frontends targeting\nthis demo API must use `/api/prices`. The two paths are **not** aliases\nand return different payloads on production.\n",
+        "tags": [
+          "prices"
+        ],
+        "responses": {
+          "200": {
+            "description": "Current market prices in the success envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceResponse"
+                },
+                "example": {
+                  "success": true,
+                  "data": {
+                    "BTC": 67420.12,
+                    "ETH": 3241.55,
+                    "XLM": 0.2891,
+                    "stale": false,
+                    "lastUpdatedAt": "2026-07-29T12:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Price service unavailable (no cache and upstream failed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "error"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": false
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "Unable to fetch prices and no cached data is available"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/price": {
+      "get": {
+        "summary": "Single-asset XLM oracle price",
+        "description": "**Do not confuse with `GET /api/prices`.**\n\nProduction oracle endpoint for the current XLM/USD price as a precise\ndecimal string, plus staleness / provider metadata. Use this when you\nneed the oracle feed (not the multi-asset CoinGecko ticker).\n\n| Path | Purpose | Typical client |\n|------|---------|----------------|\n| `GET /api/price` | Single-asset XLM oracle | Round resolution / oracle consumers |\n| `GET /api/prices` | Multi-asset BTC / ETH / XLM | Price widgets, dashboards |\n\n**Availability:** served by the production app (`src/index.ts`). The\nhackathon/demo app does **not** expose this path — use `GET /api/prices`\nthere instead.\n\n**Deprecation note:** like other unversioned `/api/*` routes on the\nproduction app, responses include `Deprecation` / `Sunset` headers\npointing at a future `/api/v1` successor. There is intentionally no\n`/api/v1/price` mirror yet (`GET /price` is on the versioned-alias\nallowlist). `/api/price` and `/api/prices` are **not** deprecated\nrelative to each other — they remain separate contracts.\n",
+        "tags": [
+          "prices"
+        ],
+        "responses": {
+          "200": {
+            "description": "Current XLM oracle price snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XlmOraclePriceResponse"
+                },
+                "example": {
+                  "asset": "XLM",
+                  "price_usd": "0.28910000",
+                  "stale": false,
+                  "provider": "coingecko",
+                  "lastUpdatedAt": "2026-07-29T12:00:00.000Z",
+                  "source": "live",
+                  "timestamp": "2026-07-29T12:00:05.000Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/predictions/submit": {
+      "post": {
+        "tags": [
+          "Predictions"
+        ],
+        "summary": "Submit a prediction",
+        "description": "Submit a prediction for a round. Supports idempotency via Idempotency-Key header for safe retries.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Unique key for idempotent request handling. Duplicate identical requests return the cached response for 10 minutes; reuse with a different request body returns 409."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roundId",
+                  "amount",
+                  "side"
+                ],
+                "properties": {
+                  "roundId": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "UP",
+                      "DOWN"
+                    ]
+                  },
+                  "priceRange": {
+                    "type": "object",
+                    "properties": {
+                      "min": {
+                        "type": "number"
+                      },
+                      "max": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prediction submitted"
+          },
+          "409": {
+            "description": "Idempotency key reused with a different request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "ConflictError",
+                  "message": "Idempotency key reused with different request body",
+                  "code": "IDEMPOTENCY_KEY_CONFLICT"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/predictions/batch-submit": {
+      "post": {
+        "tags": [
+          "Predictions"
+        ],
+        "summary": "Submit multiple predictions at once",
+        "description": "Batch submit up to 50 predictions. Rate limit: **3 batch requests per minute per user** (stricter than single submit). On limit, responds with **429**.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "predictions"
+                ],
+                "properties": {
+                  "predictions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "roundId",
+                        "amount"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch processed. Per-item outcomes are returned even when some (or all) predictions fail; the HTTP status stays 200.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "results"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "description": "True when at least one prediction succeeded."
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "index",
+                          "success"
+                        ],
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "success": {
+                            "type": "boolean"
+                          },
+                          "prediction": {
+                            "type": "object",
+                            "nullable": true
+                          },
+                          "error": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many batch requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/predictions/user": {
+      "get": {
+        "tags": [
+          "Predictions"
+        ],
+        "summary": "Get user predictions",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of predictions"
+          }
+        }
+      }
+    },
+    "/api/predictions/round/{roundId}": {
+      "get": {
+        "tags": [
+          "Predictions"
+        ],
+        "summary": "Get predictions for a round",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roundId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of predictions"
+          }
+        }
+      }
+    },
+    "/api/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Get paginated notifications",
+        "description": "Returns notifications for the authenticated user. Supports two pagination modes:\n\n**Cursor mode** (recommended): pass `cursor` from a previous response's\n`pagination.nextCursor` to load the next (older) page.\n\n**Offset mode**: pass `offset` to skip rows. Backward-compatible with\nexisting clients.\n\nWhen `cursor` is present, `offset` is ignored.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.nextCursor (cursor mode)"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Rows to skip (offset mode, ignored when cursor is present)"
+          },
+          {
+            "in": "query",
+            "name": "unreadOnly",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "When true, only unread notifications are returned"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications page"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Prometheus metrics",
+        "description": "Returns all application and process metrics in Prometheus text format. Scrape this endpoint with a Prometheus instance. Requires an admin JWT or a valid METRICS_SCRAPE_TOKEN in production. Outside production, anonymous scrape is allowed as long as METRICS_SCRAPE_TOKEN is unset.\n",
+        "tags": [
+          "Observability"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Prometheus text exposition format",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/metrics/readiness": {
+      "get": {
+        "summary": "Schema compatibility readiness check",
+        "description": "Compares on-disk Prisma migrations against the migrations applied in the database. Returns 200 when the schema is compatible, 503 when migrations are pending or the database is unreachable.\n",
+        "tags": [
+          "Observability"
+        ],
+        "responses": {
+          "200": {
+            "description": "Schema is compatible and the service is ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "database": {
+                      "type": "string",
+                      "enum": [
+                        "healthy",
+                        "unreachable"
+                      ]
+                    },
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "compatible",
+                        "outdated",
+                        "unknown"
+                      ]
+                    },
+                    "appliedMigrations": {
+                      "type": "integer"
+                    },
+                    "totalMigrations": {
+                      "type": "integer"
+                    },
+                    "pendingMigrations": {
+                      "type": "integer"
+                    },
+                    "pendingNames": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Schema is outdated or database is unreachable."
+          }
+        }
+      }
+    },
+    "/api/leaderboard": {
+      "get": {
+        "summary": "Get the global leaderboard",
+        "tags": [
+          "leaderboard"
+        ],
+        "responses": {
+          "200": {
+            "description": "Leaderboard payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  },
+                  "$ref": "#/components/schemas/LeaderboardResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "description": "Returns the global leaderboard. Bearer authentication is **optional**; if provided,\nthe API includes the requesting user's position.\n\nSupports two pagination modes:\n\n**Cursor mode** (recommended for large datasets): pass `cursor` from a previous\nresponse's `pagination.nextCursor` to load the next page. Efficient for deep pages.\n\n**Offset mode**: pass `offset` to skip rows. Backward-compatible with existing clients.\n\nWhen `cursor` is present, `offset` is ignored.\n",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "description": "Max number of entries to return (max 500)"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Pagination offset (offset mode, ignored when cursor is present)"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.nextCursor (cursor mode)"
+          }
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X GET \"$API_BASE_URL/api/leaderboard?limit=100&offset=0\"\n"
+          }
+        ]
+      }
+    },
+    "/api/leaderboard/batch": {
+      "post": {
+        "summary": "Get leaderboard positions for multiple users",
+        "description": "Retrieve leaderboard positions and stats for multiple users in a single request.\nEach user lookup is processed independently. Partial success is supported.\nMaximum 100 user IDs per request.\n",
+        "tags": [
+          "leaderboard"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "description": "Array of user IDs to query"
+                  }
+                },
+                "required": [
+                  "userIds"
+                ]
+              },
+              "example": {
+                "userIds": [
+                  "user-id-1",
+                  "user-id-2",
+                  "user-id-3"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch user positions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "description": "true if at least one query succeeded"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BatchUserPositionResult"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "success": true,
+                  "results": [
+                    {
+                      "userId": "user-id-1",
+                      "position": {
+                        "rank": 15,
+                        "userId": "user-id-1",
+                        "walletAddress": "GBRPY...4B",
+                        "totalEarnings": 125.5,
+                        "totalPredictions": 42,
+                        "accuracy": 73.81,
+                        "modeStats": {
+                          "upDown": {
+                            "wins": 20,
+                            "losses": 10,
+                            "earnings": 85.25,
+                            "accuracy": 66.67
+                          },
+                          "legends": {
+                            "wins": 12,
+                            "losses": 8,
+                            "earnings": 40.25,
+                            "accuracy": 60
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "userId": "user-id-2",
+                      "error": "User not found"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "emptyUserIds": {
+                    "value": {
+                      "error": "At least one user ID is required"
+                    }
+                  },
+                  "tooManyUserIds": {
+                    "value": {
+                      "error": "Maximum 100 user IDs per query"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No token provided"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Failed to fetch batch user positions"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X POST \"$API_BASE_URL/api/leaderboard/batch\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer $TOKEN\" \\\\\n  -d '{\"userIds\":[\"user-id-1\",\"user-id-2\"]}'\n"
+          }
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Service health check with dependency checks",
+        "description": "Checks DB, Redis, Soroban, and Oracle health with timeout bounds.\nReturns HTTP 200 when `status` is `healthy` (or `degraded` by default),\nand HTTP 503 when `status` is `unhealthy` (or `degraded` if\n`HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).\nThe `status` field is `healthy`, `degraded`, or `unhealthy`.\n",
+        "tags": [
+          "health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Service is healthy (or degraded when degraded-as-503 is disabled)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "timestamp",
+                    "uptime",
+                    "durationMs",
+                    "services"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "healthy",
+                        "degraded",
+                        "unhealthy"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "uptime": {
+                      "type": "number"
+                    },
+                    "durationMs": {
+                      "type": "number"
+                    },
+                    "services": {
+                      "type": "object",
+                      "required": [
+                        "database",
+                        "redis",
+                        "soroban",
+                        "oracle"
+                      ],
+                      "properties": {
+                        "database": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "healthy",
+                                "unhealthy"
+                              ]
+                            },
+                            "durationMs": {
+                              "type": "number"
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "redis": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "healthy",
+                                "degraded",
+                                "unavailable",
+                                "bypassed"
+                              ]
+                            },
+                            "durationMs": {
+                              "type": "number"
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "soroban": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "healthy",
+                                "unavailable",
+                                "degraded"
+                              ]
+                            },
+                            "durationMs": {
+                              "type": "number"
+                            },
+                            "initialized": {
+                              "type": "boolean"
+                            },
+                            "rpc": {
+                              "type": "object",
+                              "description": "Result of an active JSON-RPC `getHealth` probe. Present only when\nthe Soroban service is initialised and the probe is enabled\n(`HEALTH_SOROBAN_RPC_PROBE`). Latency is also recorded in the\n`soroban_rpc_duration_seconds` histogram (`operation=\"health_probe\"`).\n",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "slow",
+                                    "unhealthy",
+                                    "timeout"
+                                  ]
+                                },
+                                "latencyMs": {
+                                  "type": "number"
+                                },
+                                "latestLedger": {
+                                  "type": "integer"
+                                },
+                                "error": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "oracle": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "healthy",
+                                "stale",
+                                "not_running",
+                                "degraded"
+                              ]
+                            },
+                            "durationMs": {
+                              "type": "number"
+                            },
+                            "stale": {
+                              "type": "boolean"
+                            },
+                            "lastUpdatedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "nullable": true
+                            },
+                            "stalenessSeconds": {
+                              "type": "integer",
+                              "nullable": true,
+                              "description": "Age of the current price in seconds; null if never fetched."
+                            },
+                            "provider": {
+                              "type": "string",
+                              "nullable": true,
+                              "description": "Provider that supplied the current price (e.g. coingecko)."
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy (critical dependency such as PostgreSQL failed) or degraded with HEALTH_DEGRADED_STATUS=503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "timestamp",
+                    "uptime",
+                    "durationMs",
+                    "services"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unhealthy",
+                        "degraded"
+                      ]
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "uptime": {
+                      "type": "number"
+                    },
+                    "durationMs": {
+                      "type": "number"
+                    },
+                    "services": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "summary": "Kubernetes liveness probe",
+        "description": "Lightweight process liveness check with no downstream dependency calls.",
+        "tags": [
+          "health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Kubernetes readiness probe",
+        "description": "Deep dependency readiness check across DB, Redis, Soroban, and Oracle.",
+        "tags": [
+          "health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Ready to serve traffic"
+          },
+          "503": {
+            "description": "PostgreSQL is unavailable"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Lightweight hackathon health check",
+        "tags": [
+          "health"
+        ],
+        "responses": {
+          "200": {
+            "description": "Process and dependency status"
+          }
+        }
+      }
+    },
+    "/api/errors": {
+      "get": {
+        "summary": "Backend error code catalog (#196)",
+        "description": "Returns the canonical list of error codes the API can emit, along\nwith the HTTP status, the AppError subclass, and a short\nhuman-readable description for each. Use this to build client-side\nerror-handling switches and to drive the public docs.\n",
+        "tags": [
+          "Meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog of error codes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "integer"
+                          },
+                          "errorClass": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/education/guides": {
+      "get": {
+        "summary": "Get educational guides",
+        "description": "Returns a structured list of static educational guides grouped by category.",
+        "tags": [
+          "education"
+        ],
+        "responses": {
+          "200": {
+            "description": "Education guides",
+            "content": {
+              "application/json": {
+                "example": {
+                  "guides": [],
+                  "categories": {
+                    "volatility": [],
+                    "stellar": [],
+                    "oracles": []
+                  },
+                  "total": 0
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Server Error",
+                  "message": "Failed to fetch education guides"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X GET \"$API_BASE_URL/api/education/guides\"\n"
+          }
+        ]
+      }
+    },
+    "/api/chat/send": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Send a chat message",
+        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "content"
+                ],
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Message created"
+          },
+          "429": {
+            "description": "Too many messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/history": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get chat history",
+        "description": "Returns recent chat messages. Supports two pagination modes:\n\n**Cursor mode** (recommended for real-time chat): pass `cursor` from a\nprevious response to load the next (older) page. Messages are returned\noldest-first within each page.\n\n**Offset mode**: pass `offset` to skip rows. Backward-compatible with\nexisting clients that only pass `limit`.\n\nWhen `cursor` is present, offset is ignored.\n",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "description": "Number of messages per page (max 50)"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.nextCursor (cursor mode)"
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Number of rows to skip (offset mode, ignored when cursor is present)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chat history page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/api/bets/up-down": {
+      "post": {
+        "summary": "Submit an UP/DOWN bet (stub)",
+        "tags": [
+          "bets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Replaying the same key and body returns the original response without recording another bet"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "address",
+                  "amount",
+                  "side"
+                ],
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "description": "Optional; must match JWT wallet when provided"
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "UP",
+                      "DOWN"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bet recorded (stub)"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "409": {
+            "description": "Idempotency key conflict"
+          }
+        }
+      }
+    },
+    "/api/bets/precision": {
+      "post": {
+        "summary": "Submit a Precision bet (stub)",
+        "tags": [
+          "bets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "address",
+                  "amount",
+                  "predictedPrice"
+                ],
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "description": "Optional; must match JWT wallet when provided"
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "predictedPrice": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bet recorded (stub)"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          }
+        }
+      }
+    },
+    "/api/bets/claim": {
+      "post": {
+        "summary": "Claim pending Soroban winnings",
+        "tags": [
+          "bets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "description": "Optional; must match JWT wallet when provided"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claim recorded or submitted on-chain"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Wallet address mismatch"
+          },
+          "409": {
+            "description": "Idempotency key conflict"
+          },
+          "422": {
+            "description": "No claimable winnings / invalid contract state"
+          },
+          "503": {
+            "description": "Contract interaction failed"
+          }
+        }
+      }
+    },
+    "/api/bets/reconciliation": {
+      "get": {
+        "summary": "Query bet records and their on-chain reconciliation state",
+        "description": "Admin-only. Returns bet records with their reconciliation fields (status, txHash, submittedAt) plus a per-status summary, so stub bets and their eventual on-chain transactions can be audited together.\n",
+        "tags": [
+          "bets"
         ],
         "security": [
           {
@@ -358,51 +3103,427 @@
         "parameters": [
           {
             "in": "query",
-            "name": "origin",
+            "name": "address",
             "schema": {
               "type": "string"
             },
-            "description": "An origin to test against the resolved allowlist."
+            "description": "Filter by Stellar wallet address"
+          },
+          {
+            "in": "query",
+            "name": "roundId",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by round"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "STUB",
+                "SUBMITTED",
+                "CONFIRMED",
+                "FAILED"
+              ]
+            },
+            "description": "Filter by reconciliation status"
           }
         ],
         "responses": {
           "200": {
-            "description": "Resolved CORS configuration"
+            "description": "Matching bet records, newest first, with a status summary"
+          },
+          "400": {
+            "description": "Unknown status filter"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Admin access required"
           }
         }
       }
     },
-    "/api/admin/dead-letter": {
+    "/api/bets/reconciliation/round/{roundId}": {
       "get": {
-        "summary": "List failed notification/event dispatches",
-        "description": "Returns the dead-letter queue contents, newest first. Admin only.\nUse `?status=` and `?channel=` to filter; defaults to all rows.\n",
+        "summary": "Reconciliation report for one round",
+        "description": "Admin-only. Returns per-status counts for the round plus a list of bets whose status and on-chain fields do not agree, so operators can spot mismatches without scanning raw records.\n",
         "tags": [
-          "Admin"
+          "bets"
         ],
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "roundId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Round whose bets should be reconciled"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-status counts and mismatch list for the round"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        }
+      }
+    },
+    "/api/bets/{id}": {
+      "get": {
+        "summary": "Get a single bet record with its reconciliation state",
+        "tags": [
+          "bets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Bet ID returned when the bet was placed"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bet record"
+          },
+          "401": {
+            "description": "Missing or invalid JWT"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "404": {
+            "description": "Bet not found"
+          }
+        }
+      }
+    },
+    "/api/auth/challenge": {
+      "post": {
+        "summary": "Request a wallet authentication challenge",
+        "description": "Step 1 of wallet authentication. Returns a SEP-10-style one-time challenge string for the wallet to sign.\nThe challenge is a human-readable message that **includes `Domain` and `Home Domain` fields** (SEP-10 `web_auth_domain` / `home_domain` style) so wallets can display the requesting origin and users can spot phishing.\nSign the *exact* `challenge` string (UTF-8 bytes) with the Stellar account's ed25519 key; the server verifies the signature and the embedded domain binding. Legacy `xelma_auth_*` challenges are still accepted on `/connect`/`/verify` for backward compatibility — see migration notes below.\\n\nRate limit: **10 requests per 15 minutes per IP**. On limit, responds with **429**.\n\n**Migration / backward compatibility:**\n- New clients: treat `challenge` as an opaque UTF-8 string (may contain newlines) and sign `Buffer.from(challenge,'utf8')`.\n- Old clients that expected `challenge` to match `/^xelma_auth_/` will need to update — they should not parse or trim the challenge, just sign it verbatim. Stored legacy challenges continue to verify.\n- `domain` and `homeDomain` are also returned as top-level fields for clients that want to show the origin without parsing the message.\n",
+        "tags": [
+          "auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthChallengeRequest"
+              },
+              "example": {
+                "walletAddress": "GB2IKI5ONW2CQBD7WX4I76B5V65KQNEEVBLFYSYPC4IMHENDNBR5AYUN"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Challenge created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthChallengeResponse"
+                },
+                "example": {
+                  "challenge": "Xelma Authentication\nDomain: xelma.io\nHome Domain: xelma.io\nAddress: GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX\nNonce: ab12... \nIssued At: 2026-09-01T00:00:00.000Z\nVersion: 1\nTimestamp: 1725148800000",
+                  "domain": "xelma.io",
+                  "homeDomain": "xelma.io",
+                  "expiresAt": "2026-01-29T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missingWallet": {
+                    "value": {
+                      "error": "Validation Error",
+                      "message": "walletAddress is required"
+                    }
+                  },
+                  "invalidWallet": {
+                    "value": {
+                      "error": "Validation Error",
+                      "message": "Invalid Stellar wallet address format"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                },
+                "example": {
+                  "error": "Too Many Requests",
+                  "message": "Too many challenge requests from this IP, please try again after 15 minutes"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Server Error",
+                  "message": "Failed to generate authentication challenge"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X POST \"$API_BASE_URL/api/auth/challenge\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\"walletAddress\":\"GB2IKI5ONW2CQBD7WX4I76B5V65KQNEEVBLFYSYPC4IMHENDNBR5AYUN\"}'\n"
           }
         ]
       }
     },
-    "/api/admin/dead-letter/retry-all": {
+    "/api/auth/connect": {
       "post": {
-        "summary": "Replay every pending/retrying dispatch in the DLQ",
-        "description": "Admin only. Returns a counts summary.",
+        "summary": "Verify signature and authenticate wallet",
+        "description": "Step 2 of wallet authentication. Verifies the signature for the challenge and returns a JWT.\nThe `challenge` must be the exact UTF-8 string returned from `/challenge` (including any `Domain`/`Home Domain` lines). The server checks the ed25519 signature **and** that the challenge's embedded `Domain`/`Home Domain` match the server's `AUTH_DOMAIN`/`HOME_DOMAIN` (anti-phishing). Legacy `xelma_auth_*` challenges skip the domain check for backward compatibility.\\n\nRate limit: **5 requests per 15 minutes per IP**. On limit, responds with **429**.\n",
         "tags": [
-          "Admin"
+          "auth"
         ],
-        "security": [
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthConnectRequest"
+              },
+              "example": {
+                "walletAddress": "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
+                "challenge": "Xelma Authentication\nDomain: xelma.io\nHome Domain: xelma.io\n...",
+                "signature": "base64-or-hex-signature"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConnectResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Validation Error",
+                  "message": "walletAddress, challenge, and signature are required"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalidSignature": {
+                    "value": {
+                      "error": "Authentication Error",
+                      "message": "Invalid signature"
+                    }
+                  },
+                  "expiredChallenge": {
+                    "value": {
+                      "error": "Authentication Error",
+                      "message": "Challenge has expired. Please request a new one."
+                    }
+                  },
+                  "domainMismatch": {
+                    "value": {
+                      "error": "Authentication Error",
+                      "message": "Invalid signature"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                },
+                "example": {
+                  "error": "Too Many Requests",
+                  "message": "Too many authentication attempts from this IP, please try again after 15 minutes"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Server Error",
+                  "message": "Failed to authenticate wallet"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
           {
-            "bearerAuth": []
+            "lang": "cURL",
+            "source": "curl -X POST \"$API_BASE_URL/api/auth/connect\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\"walletAddress\":\"GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX\",\"challenge\":\"Xelma Authentication\\nDomain: xelma.io\\n...\",\"signature\":\"base64-or-hex-signature\"}'\n"
           }
         ]
       }
     },
-    "/api/admin/dead-letter/{id}/retry": {
+    "/api/auth/me": {
+      "get": {
+        "summary": "Probe the current JWT session",
+        "description": "Cheap session check for clients. Returns the identity claims resolved\nfrom the authenticated JWT plus its expiry (`exp`, seconds since the\nUnix epoch), so the client can decide when to refresh without calling\na heavier profile endpoint. Uses the same bearer auth as all other\nprotected routes; see the `BearerAuth` scheme and `JwtPayload` schema\nfor claim semantics and clock-skew guidance.\n",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current session identity and expiry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JwtPayload"
+                },
+                "example": {
+                  "userId": "2f7a0f7e-7c1f-4b0e-9a1d-6e9c1f2a3b4c",
+                  "walletAddress": "GB2IKI5ONW2CQBD7WX4I76B5V65KQNEEVBLFYSYPC4IMHENDNBR5AYUN",
+                  "role": "USER",
+                  "exp": 1799999999
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or expired JWT",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "No token provided"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/refresh": {
       "post": {
-        "summary": "Replay a single DLQ entry",
+        "summary": "Refresh JWT access token",
+        "description": "Re-issues a fresh JWT token for an authenticated user without requiring a full wallet signature challenge.\nExpects Authorization header `Bearer <token>` or request body `{ token: \"<token>\" }`.\n",
+        "tags": [
+          "auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "Existing JWT token to refresh (if not sent in Authorization header)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token successfully refreshed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConnectResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed or expired token",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Authentication Error",
+                  "message": "Invalid or expired token"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X POST \"$API_BASE_URL/api/auth/refresh\" \\\n  -H \"Authorization: Bearer YOUR_EXPIRED_OR_CURRENT_JWT\"\n"
+          }
+        ]
+      }
+    },
+    "/api/admin/runtime-flags": {
+      "get": {
+        "summary": "Inspect safe runtime feature flags",
+        "description": "Returns the non-secret runtime flags for operators. Admin only.",
         "tags": [
           "Admin"
         ],
@@ -410,7 +3531,18 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "responses": {
+          "200": {
+            "description": "Safe runtime flag matrix"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        }
       }
     },
     "/api/admin/metrics/rate-limits": {
@@ -601,6 +3733,15 @@
               "default": 7
             },
             "description": "Clear records older than this many days"
+          },
+          {
+            "in": "query",
+            "name": "endpoint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional endpoint path filter to clear metrics only for a specific endpoint"
           }
         ],
         "responses": {
@@ -616,544 +3757,17 @@
         }
       }
     },
-    "/api/auth/challenge": {
-      "post": {
-        "summary": "Request a wallet authentication challenge",
-        "description": "Step 1 of wallet authentication. Returns a one-time challenge string for the wallet to sign.\\n\nRate limit: **10 requests per 15 minutes per IP**. On limit, responds with **429**.\n",
-        "tags": [
-          "auth"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthChallengeRequest"
-              },
-              "example": {
-                "walletAddress": "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Challenge created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthChallengeResponse"
-                },
-                "example": {
-                  "challenge": "random-challenge-string",
-                  "expiresAt": "2026-01-29T00:00:00.000Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "examples": {
-                  "missingWallet": {
-                    "value": {
-                      "error": "Validation Error",
-                      "message": "walletAddress is required"
-                    }
-                  },
-                  "invalidWallet": {
-                    "value": {
-                      "error": "Validation Error",
-                      "message": "Invalid Stellar wallet address format"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RateLimitResponse"
-                },
-                "example": {
-                  "error": "Too Many Requests",
-                  "message": "Too many challenge requests from this IP, please try again after 15 minutes"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Server Error",
-                  "message": "Failed to generate authentication challenge"
-                }
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X POST \"$API_BASE_URL/api/auth/challenge\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\"walletAddress\":\"GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX\"}'\n"
-          }
-        ]
-      }
-    },
-    "/api/auth/connect": {
-      "post": {
-        "summary": "Verify signature and authenticate wallet",
-        "description": "Step 2 of wallet authentication. Verifies the signature for the challenge and returns a JWT.\\n\nRate limit: **5 requests per 15 minutes per IP**. On limit, responds with **429**.\n",
-        "tags": [
-          "auth"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthConnectRequest"
-              },
-              "example": {
-                "walletAddress": "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
-                "challenge": "random-challenge-string",
-                "signature": "base64-or-hex-signature"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthConnectResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Validation Error",
-                  "message": "walletAddress, challenge, and signature are required"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication failed",
-            "content": {
-              "application/json": {
-                "examples": {
-                  "invalidSignature": {
-                    "value": {
-                      "error": "Authentication Error",
-                      "message": "Invalid signature"
-                    }
-                  },
-                  "expiredChallenge": {
-                    "value": {
-                      "error": "Authentication Error",
-                      "message": "Challenge has expired. Please request a new one."
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RateLimitResponse"
-                },
-                "example": {
-                  "error": "Too Many Requests",
-                  "message": "Too many authentication attempts from this IP, please try again after 15 minutes"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Server Error",
-                  "message": "Failed to authenticate wallet"
-                }
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X POST \"$API_BASE_URL/api/auth/connect\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -d '{\"walletAddress\":\"GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX\",\"challenge\":\"random-challenge-string\",\"signature\":\"base64-or-hex-signature\"}'\n"
-          }
-        ]
-      }
-    },
-    "/api/chat/send": {
-      "post": {
-        "tags": [
-          "Chat"
-        ],
-        "summary": "Send a chat message",
-        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "content"
-                ],
-                "properties": {
-                  "content": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Message created"
-          },
-          "429": {
-            "description": "Too many messages",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RateLimitResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/education/guides": {
+    "/api/admin/metrics/metrics": {
       "get": {
-        "summary": "Get educational guides",
-        "description": "Returns a structured list of static educational guides grouped by category.",
+        "summary": "Scrape Prometheus metrics",
+        "description": "Returns standard flat text representations of all registered metrics.\nRequires an admin JWT or a valid METRICS_SCRAPE_TOKEN, matching the\npublic /metrics scrape endpoint.\n",
         "tags": [
-          "education"
-        ],
-        "responses": {
-          "200": {
-            "description": "Education guides",
-            "content": {
-              "application/json": {
-                "example": {
-                  "guides": [],
-                  "categories": {
-                    "volatility": [],
-                    "stellar": [],
-                    "oracles": []
-                  },
-                  "total": 0
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Server Error",
-                  "message": "Failed to fetch education guides"
-                }
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X GET \"$API_BASE_URL/api/education/guides\"\n"
-          }
-        ]
-      }
-    },
-    "/errors": {
-      "get": {
-        "summary": "Backend error code catalog (#196)",
-        "description": "Returns the canonical list of error codes the API can emit, along\nwith the HTTP status, the AppError subclass, and a short\nhuman-readable description for each. Use this to build client-side\nerror-handling switches and to drive the public docs.\n",
-        "tags": [
-          "Meta"
-        ],
-        "responses": {
-          "200": {
-            "description": "Catalog of error codes",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "entries": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "code": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "type": "integer"
-                          },
-                          "errorClass": {
-                            "type": "string"
-                          },
-                          "description": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/leaderboard": {
-      "get": {
-        "summary": "Get the global leaderboard",
-        "description": "Returns the global leaderboard. Bearer authentication is **optional**; if provided, the API may include the requesting user's position.\\n\nQuery params support pagination.\n",
-        "tags": [
-          "leaderboard"
-        ],
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 500,
-              "default": 100
-            },
-            "description": "Max number of entries to return (max 500)"
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            },
-            "description": "Pagination offset"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Leaderboard payload",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LeaderboardResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Server Error",
-                  "message": "Failed to fetch leaderboard"
-                }
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X GET \"$API_BASE_URL/api/leaderboard?limit=100&offset=0\"\n"
-          }
-        ]
-      }
-    },
-    "/api/leaderboard/batch": {
-      "post": {
-        "summary": "Get leaderboard positions for multiple users",
-        "description": "Retrieve leaderboard positions and stats for multiple users in a single request.\nEach user lookup is processed independently. Partial success is supported.\nMaximum 100 user IDs per request.\n",
-        "tags": [
-          "leaderboard"
+          "Admin"
         ],
         "security": [
           {
             "bearerAuth": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "userIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "maxItems": 100,
-                    "description": "Array of user IDs to query"
-                  }
-                },
-                "required": [
-                  "userIds"
-                ]
-              },
-              "example": {
-                "userIds": [
-                  "user-id-1",
-                  "user-id-2",
-                  "user-id-3"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Batch user positions",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean",
-                      "description": "true if at least one query succeeded"
-                    },
-                    "results": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/BatchUserPositionResult"
-                      }
-                    }
-                  }
-                },
-                "example": {
-                  "success": true,
-                  "results": [
-                    {
-                      "userId": "user-id-1",
-                      "position": {
-                        "rank": 15,
-                        "userId": "user-id-1",
-                        "walletAddress": "GBRPY...4B",
-                        "totalEarnings": 125.5,
-                        "totalPredictions": 42,
-                        "accuracy": 73.81,
-                        "modeStats": {
-                          "upDown": {
-                            "wins": 20,
-                            "losses": 10,
-                            "earnings": 85.25,
-                            "accuracy": 66.67
-                          },
-                          "legends": {
-                            "wins": 12,
-                            "losses": 8,
-                            "earnings": 40.25,
-                            "accuracy": 60
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "userId": "user-id-2",
-                      "error": "User not found"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "examples": {
-                  "emptyUserIds": {
-                    "value": {
-                      "error": "At least one user ID is required"
-                    }
-                  },
-                  "tooManyUserIds": {
-                    "value": {
-                      "error": "Maximum 100 user IDs per query"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "No token provided"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Failed to fetch batch user positions"
-                }
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X POST \"$API_BASE_URL/api/leaderboard/batch\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer $TOKEN\" \\\\\n  -d '{\"userIds\":[\"user-id-1\",\"user-id-2\"]}'\n"
-          }
-        ]
-      }
-    },
-    "/metrics": {
-      "get": {
-        "summary": "Prometheus metrics",
-        "description": "Returns all application and process metrics in Prometheus text format. Scrape this endpoint with a Prometheus instance.\n",
-        "tags": [
-          "Observability"
         ],
         "responses": {
           "200": {
@@ -1165,612 +3779,216 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
     },
-    "/metrics/readiness": {
+    "/api/admin/metrics/payout-reconciliation": {
       "get": {
-        "summary": "Schema compatibility readiness check",
-        "description": "Compares on-disk Prisma migrations against the migrations applied in the database. Returns 200 when the schema is compatible, 503 when migrations are pending or the database is unreachable.\n",
+        "summary": "Payout claim ledger summary",
+        "description": "Returns current payout-claim counts by status so operators can see\nstuck pending winnings (PENDING/SUBMITTED/FAILED) and claims flagged\nNEEDS_MANUAL_REVIEW by the payout reconciliation worker (Issue #492).\nAdmin only. Prometheus counters are scraped from /api/admin/metrics/metrics.\n",
         "tags": [
-          "Observability"
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
         ],
         "responses": {
           "200": {
-            "description": "Schema is compatible and the service is ready.",
+            "description": "Payout claim counts by status",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "database": {
-                      "type": "string",
-                      "enum": [
-                        "healthy",
-                        "unreachable"
-                      ]
-                    },
-                    "schema": {
-                      "type": "string",
-                      "enum": [
-                        "compatible",
-                        "outdated",
-                        "unknown"
-                      ]
-                    },
-                    "appliedMigrations": {
+                    "summary": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/admin/metrics/rate-limit-summary": {
+      "get": {
+        "summary": "Structured rate-limit metrics summary",
+        "description": "Returns an optimized JSON configuration payload detailing active counter maps. Admin only.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Structured rate-limit metrics summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/dead-letter": {
+      "get": {
+        "summary": "List failed notification/event dispatches",
+        "description": "Returns the dead-letter queue contents, newest first. Admin only.\nUse `?status=` and `?channel=` to filter; defaults to all rows.\n",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/admin/dead-letter/retry-all": {
+      "post": {
+        "summary": "Replay every pending/retrying dispatch in the DLQ",
+        "description": "Admin only. Returns a counts summary.",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/admin/dead-letter/{id}/retry": {
+      "post": {
+        "summary": "Replay a single DLQ entry",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/admin/cors-diagnostics": {
+      "get": {
+        "summary": "Resolved CORS origin allowlist for HTTP and Socket.IO",
+        "description": "Returns the effective CORS configuration that this process is\nenforcing right now, so operators can debug origin-mismatch\nerrors against frontends without needing shell access.\nAdmin only. Exposes only the resolved allowlist plus the\nconfig-shaping env vars (`NODE_ENV`, `CLIENT_URL`,\n`ALLOWED_ORIGINS`). No secrets are returned, and an optional\n`?origin=` query parameter reports whether that origin would\nbe accepted.\n",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "origin",
+            "schema": {
+              "type": "string"
+            },
+            "description": "An origin to test against the resolved allowlist."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved CORS configuration"
+          }
+        }
+      }
+    },
+    "/api/admin/bet-audit": {
+      "get": {
+        "summary": "List recent bet-audit events",
+        "description": "Returns bet-audit events with optional filtering by wallet address\nand configurable result limit. Sensitive fields (txHash) are\nredacted to partial values. Admin only.\n",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "address",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter events by wallet address"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "maximum": 100
+            },
+            "description": "Maximum number of events to return"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bet-audit event list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
                       "type": "integer"
                     },
-                    "totalMigrations": {
+                    "limit": {
                       "type": "integer"
                     },
-                    "pendingMigrations": {
-                      "type": "integer"
-                    },
-                    "pendingNames": {
+                    "events": {
                       "type": "array",
                       "items": {
-                        "type": "string"
-                      }
-                    },
-                    "ready": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Schema is outdated or database is unreachable."
-          }
-        }
-      }
-    },
-    "/api/predictions/submit": {
-      "post": {
-        "tags": [
-          "Predictions"
-        ],
-        "summary": "Submit a prediction",
-        "description": "Submit a prediction for a round. Supports idempotency via Idempotency-Key header for safe retries.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "schema": {
-              "type": "string"
-            },
-            "description": "Unique key for idempotent request handling. Duplicate identical requests return the cached response for 10 minutes; reuse with a different request body returns 409."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "roundId",
-                  "amount",
-                  "side"
-                ],
-                "properties": {
-                  "roundId": {
-                    "type": "string"
-                  },
-                  "amount": {
-                    "type": "number"
-                  },
-                  "side": {
-                    "type": "string",
-                    "enum": [
-                      "UP",
-                      "DOWN"
-                    ]
-                  },
-                  "priceRange": {
-                    "type": "object",
-                    "properties": {
-                      "min": {
-                        "type": "number"
-                      },
-                      "max": {
-                        "type": "number"
+                        "$ref": "#/components/schemas/BetAuditEvent"
                       }
                     }
                   }
                 }
               }
             }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Prediction submitted"
-          },
-          "409": {
-            "description": "Idempotency key reused with a different request body",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                },
-                "example": {
-                  "error": "ConflictError",
-                  "message": "Idempotency key reused with different request body",
-                  "code": "IDEMPOTENCY_KEY_CONFLICT"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/predictions/batch-submit": {
-      "post": {
-        "tags": [
-          "Predictions"
-        ],
-        "summary": "Submit multiple predictions at once",
-        "description": "Batch submit up to 50 predictions. Rate limit: **3 batch requests per minute per user** (stricter than single submit). On limit, responds with **429**.\n",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "predictions"
-                ],
-                "properties": {
-                  "predictions": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "roundId",
-                        "amount"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Predictions processed"
-          },
-          "429": {
-            "description": "Too many batch requests",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RateLimitResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/predictions/user": {
-      "get": {
-        "tags": [
-          "Predictions"
-        ],
-        "summary": "Get user predictions",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "List of predictions"
-          }
-        }
-      }
-    },
-    "/api/predictions/round/{roundId}": {
-      "get": {
-        "tags": [
-          "Predictions"
-        ],
-        "summary": "Get predictions for a round",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "roundId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "List of predictions"
-          }
-        }
-      }
-    },
-    "/api/rounds/start": {
-      "post": {
-        "summary": "Start a new prediction round",
-        "description": "Admin-only. Starts a new round for a given mode, start price, and duration.",
-        "tags": [
-          "rounds"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "mode": {
-                    "type": "integer",
-                    "description": "0 (UP_DOWN) or 1 (LEGENDS)",
-                    "enum": [
-                      0,
-                      1
-                    ]
-                  },
-                  "startPrice": {
-                    "type": "number",
-                    "description": "Starting price (must be > 0)"
-                  },
-                  "duration": {
-                    "type": "integer",
-                    "description": "Duration in seconds (must be > 0)"
-                  },
-                  "priceRanges": {
-                    "type": "array",
-                    "description": "Optional LEGENDS-only custom ranges; if omitted, default ranges are generated from startPrice.",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "min": {
-                          "type": "number"
-                        },
-                        "max": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "min",
-                        "max"
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "mode",
-                  "startPrice",
-                  "duration"
-                ]
-              },
-              "example": {
-                "mode": 1,
-                "startPrice": 0.1234,
-                "duration": 300,
-                "priceRanges": [
-                  {
-                    "min": 0.1,
-                    "max": 0.12
-                  },
-                  {
-                    "min": 0.12,
-                    "max": 0.14
-                  },
-                  {
-                    "min": 0.14,
-                    "max": 0.16
-                  }
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Round started",
-            "content": {
-              "application/json": {
-                "example": {
-                  "success": true,
-                  "round": {
-                    "id": "round-id",
-                    "mode": "UP_DOWN",
-                    "status": "ACTIVE",
-                    "startTime": "2026-01-29T00:00:00.000Z",
-                    "endTime": "2026-01-29T00:05:00.000Z",
-                    "startPrice": 0.1234,
-                    "sorobanRoundId": "1",
-                    "priceRanges": []
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
           },
           "401": {
-            "description": "Unauthorized (missing/invalid token)",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "Forbidden (admin role required)",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict - active round already exists",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/RateLimitResponse"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
+            "$ref": "#/components/responses/Forbidden"
           }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X POST \"$API_BASE_URL/api/rounds/start\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer $TOKEN\" \\\\\n  -d '{\"mode\":0,\"startPrice\":0.1234,\"duration\":300}'\n"
-          }
-        ]
-      }
-    },
-    "/api/rounds/{id}": {
-      "get": {
-        "summary": "Get a round by ID",
-        "tags": [
-          "rounds"
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Round ID"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Round found",
-            "content": {
-              "application/json": {
-                "example": {
-                  "success": true,
-                  "round": {}
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Round not found",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X GET \"$API_BASE_URL/api/rounds/round-id\"\n"
-          }
-        ]
-      }
-    },
-    "/api/rounds/active": {
-      "get": {
-        "summary": "Get active rounds",
-        "tags": [
-          "rounds"
-        ],
-        "responses": {
-          "200": {
-            "description": "Active rounds",
-            "content": {
-              "application/json": {
-                "example": {
-                  "success": true,
-                  "rounds": []
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X GET \"$API_BASE_URL/api/rounds/active\"\n"
-          }
-        ]
-      }
-    },
-    "/api/rounds/{id}/resolve": {
-      "post": {
-        "summary": "Resolve a round with the final price",
-        "description": "Oracle-only (or Admin). Resolves the round and computes winners. LEGENDS uses inclusive-lower/exclusive-upper range matching, with final range upper-bound inclusive.",
-        "tags": [
-          "rounds"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Round ID"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "finalPrice": {
-                    "type": "number",
-                    "description": "Final price (must be > 0)"
-                  }
-                },
-                "required": [
-                  "finalPrice"
-                ]
-              },
-              "example": {
-                "finalPrice": 0.2345
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Round resolved",
-            "content": {
-              "application/json": {
-                "example": {
-                  "success": true,
-                  "round": {
-                    "id": "round-id",
-                    "status": "RESOLVED",
-                    "startPrice": 0.1234,
-                    "endPrice": 0.2345,
-                    "resolvedAt": "2026-01-29T00:10:00.000Z",
-                    "predictions": 10,
-                    "winners": 4,
-                    "legendsPayoutRule": "winner payout = stake + (stake / winningPool) * losingPool"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden (oracle/admin required)",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/RateLimitResponse"
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "$ref": "#/components/schemas/ErrorResponse"
-              }
-            }
-          }
-        },
-        "x-codeSamples": [
-          {
-            "lang": "cURL",
-            "source": "curl -X POST \"$API_BASE_URL/api/rounds/round-id/resolve\" \\\\\n  -H \"Content-Type: application/json\" \\\\\n  -H \"Authorization: Bearer $TOKEN\" \\\\\n  -d '{\"finalPrice\":0.2345}'\n"
-          }
-        ]
+        }
       }
     }
   }

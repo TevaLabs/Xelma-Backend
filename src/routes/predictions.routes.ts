@@ -3,6 +3,7 @@ import {
    authenticateUser,
    AuthenticatedRequest,
 } from '../middleware/auth.middleware';
+import { asyncHandler } from '../middleware/errorHandler.middleware';
 import {
    batchPredictionRateLimiter,
    predictionRateLimiter,
@@ -12,31 +13,41 @@ import {
    batchSubmitPredictionsSchema,
    submitPredictionSchema,
 } from '../schemas/predictions.schema';
-import predictionService from '../services/prediction.service';
+import predictionService, {
+   type PredictionRow,
+} from '../services/prediction.service';
 import {
-   checkIdempotency,
+   acquireIdempotencyLock,
+   releaseIdempotencyLock,
+   IDEMPOTENCY_STORE_UNAVAILABLE,
+   IdempotencyStoreUnavailableError,
    isValidIdempotencyKey,
    storeIdempotencyResult,
 } from '../utils/idempotency.util';
-import { ConflictError, ErrorCode, ValidationError } from '../utils/errors';
-import { toNumber } from '../utils/decimal.util';
+import {
+   ConflictError,
+   ErrorCode,
+   ExternalServiceError,
+   ValidationError,
+} from '../utils/errors';
+import { serializePrediction, serializeRound } from '../serializers/monetary.serializer';
 
 const router = Router();
 const SUBMIT_PREDICTION_ENDPOINT = '/api/predictions/submit';
 
-function buildSubmitPredictionResponse(prediction: any) {
+function buildSubmitPredictionResponse(prediction: PredictionRow) {
    return {
       success: true,
-      prediction: {
+      prediction: serializePrediction({
          id: prediction.id,
          roundId: prediction.roundId,
          userId: prediction.userId,
-         amount: toNumber(prediction.amount),
+         amount: prediction.amount,
          side: prediction.side,
          priceRange: prediction.priceRange ?? null,
          createdAt:
             prediction.createdAt?.toISOString?.() ?? prediction.createdAt,
-      },
+      }),
    };
 }
 
@@ -96,14 +107,14 @@ router.post(
    authenticateUser,
    predictionRateLimiter,
    validate(submitPredictionSchema),
-   (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-      try {
-         const { roundId, amount, side, priceRange } = req.body;
-         const userId = req.user.userId;
-         const idempotencyKey = req.headers['idempotency-key'] as
-            | string
-            | undefined;
+   asyncHandler(async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      const { roundId, amount, side, priceRange } = req.body;
+      const userId = req.user.userId;
+      const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
+      let lockAcquired = false;
+      let operationCompleted = false;
 
+      try {
          // Validate idempotency key if provided
          if (idempotencyKey && !isValidIdempotencyKey(idempotencyKey)) {
             throw new ValidationError(
@@ -111,31 +122,36 @@ router.post(
             );
          }
 
-         // Check for cached response from previous identical request
+         // Acquire in-process/DB idempotency lock (mutex + replay cache)
          if (idempotencyKey) {
-            const idempotencyCheck = await checkIdempotency(
+            const lockResult = await acquireIdempotencyLock(
                userId,
                SUBMIT_PREDICTION_ENDPOINT,
                idempotencyKey,
-               { roundId, amount, side, priceRange }
+               { roundId, amount, side, priceRange },
             );
 
-            if (
-               idempotencyCheck.isIdempotent &&
-               idempotencyCheck.cachedResponse
-            ) {
-               // Return cached response
+            if (lockResult.isIdempotent && lockResult.cachedResponse) {
                return res
-                  .status(idempotencyCheck.cachedResponse.status)
-                  .json(idempotencyCheck.cachedResponse.body);
+                  .status(lockResult.cachedResponse.status)
+                  .json(lockResult.cachedResponse.body);
             }
 
-            if (idempotencyCheck.error) {
+            if (lockResult.error === IDEMPOTENCY_STORE_UNAVAILABLE) {
+               throw new ExternalServiceError(
+                  'Idempotency store unavailable. Please try again.',
+                  ErrorCode.EXTERNAL_SERVICE_ERROR
+               );
+            }
+
+            if (lockResult.error) {
                throw new ConflictError(
-                  idempotencyCheck.error,
+                  lockResult.error,
                   ErrorCode.IDEMPOTENCY_KEY_CONFLICT
                );
             }
+
+            lockAcquired = !!lockResult.lockAcquired;
          }
 
          const prediction = await predictionService.submitPrediction(
@@ -145,10 +161,11 @@ router.post(
             side,
             priceRange
          );
+         operationCompleted = true;
 
          const responseBody = buildSubmitPredictionResponse(prediction);
 
-         if (idempotencyKey) {
+         if (idempotencyKey && lockAcquired) {
             await storeIdempotencyResult(
                userId,
                SUBMIT_PREDICTION_ENDPOINT,
@@ -161,9 +178,21 @@ router.post(
 
          res.json(responseBody);
       } catch (error) {
+         if (idempotencyKey && lockAcquired && !operationCompleted) {
+            await releaseIdempotencyLock(userId, SUBMIT_PREDICTION_ENDPOINT, idempotencyKey);
+         }
+
+         if (error instanceof IdempotencyStoreUnavailableError) {
+            return next(
+               new ExternalServiceError(
+                  'Idempotency store unavailable. Please try again.',
+                  ErrorCode.EXTERNAL_SERVICE_ERROR
+               )
+            );
+         }
          next(error);
       }
-   }) as any
+   })
 );
 
 /**
@@ -191,7 +220,33 @@ router.post(
  *                   required: [roundId, amount]
  *     responses:
  *       200:
- *         description: Predictions processed
+ *         description: Batch processed. Per-item outcomes are returned even
+ *           when some (or all) predictions fail; the HTTP status stays 200.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, results]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   description: True when at least one prediction succeeded.
+ *                 results:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     required: [index, success]
+ *                     properties:
+ *                       index:
+ *                         type: integer
+ *                       success:
+ *                         type: boolean
+ *                       prediction:
+ *                         type: object
+ *                         nullable: true
+ *                       error:
+ *                         type: string
+ *                         nullable: true
  *       429:
  *         description: Too many batch requests
  *         content:
@@ -204,24 +259,22 @@ router.post(
    authenticateUser,
    batchPredictionRateLimiter,
    validate(batchSubmitPredictionsSchema),
-   (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-      try {
-         const { predictions } = req.body;
-         const userId = req.user.userId;
+   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+      const { predictions } = req.body;
+      const userId = req.user.userId;
 
-         const result = await predictionService.submitBatchPredictions(
-            userId,
-            predictions
-         );
+      const result = await predictionService.submitBatchPredictions(
+         userId,
+         predictions
+      );
 
-         res.json({
-            ...result,
-            success: true,
-         });
-      } catch (error) {
-         next(error);
-      }
-   }) as any
+      // Partial failures are reported per item in `results[]`. The service's
+      // `success` flag reflects whether *any* item succeeded — never overwrite
+      // it with a constant `true`, which would mark an all-failed batch as a
+      // success. The whole request still returns HTTP 200 so callers can read
+      // every per-item outcome in one pass (all-or-nothing was the old bug).
+      res.json(result);
+   })
 );
 
 /**
@@ -236,24 +289,43 @@ router.post(
  *       200:
  *         description: List of predictions
  */
-router.get('/user', authenticateUser, (async (
-   req: AuthenticatedRequest,
-   res: Response,
-   next: NextFunction
-) => {
-   try {
+router.get(
+   '/user',
+   authenticateUser,
+   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
       const userId = req.user.userId;
 
       const predictions = await predictionService.getUserPredictions(userId);
 
+      const serializedPredictions = predictions.map((p) =>
+         serializePrediction({
+            id: p.id,
+            roundId: p.roundId,
+            userId: p.userId,
+            amount: p.amount,
+            side: p.side,
+            priceRange: p.priceRange,
+            payout: p.payout,
+            won: p.won,
+            createdAt: p.createdAt?.toISOString?.() ?? p.createdAt,
+            round: p.round
+               ? serializeRound({
+                    id: p.round.id,
+                    mode: p.round.mode,
+                    status: p.round.status,
+                    startPrice: p.round.startPrice,
+                    endPrice: p.round.endPrice,
+                 })
+               : null,
+         }),
+      );
+
       res.json({
          success: true,
-         predictions,
+         predictions: serializedPredictions,
       });
-   } catch (error) {
-      next(error);
-   }
-}) as any);
+   })
+);
 
 /**
  * @openapi
@@ -273,21 +345,37 @@ router.get('/user', authenticateUser, (async (
  */
 router.get(
    '/round/:roundId',
-   async (req: Request, res: Response, next: NextFunction) => {
-      try {
-         const { roundId } = req.params;
+   asyncHandler(async (req: Request, res: Response) => {
+      const { roundId } = req.params;
 
-         const predictions =
-            await predictionService.getRoundPredictions(roundId);
+      const predictions =
+         await predictionService.getRoundPredictions(roundId);
 
-         res.json({
-            success: true,
-            predictions,
-         });
-      } catch (error) {
-         next(error);
-      }
-   }
+      const serializedPredictions = predictions.map((p) =>
+         serializePrediction({
+            id: p.id,
+            roundId: p.roundId,
+            userId: p.userId,
+            amount: p.amount,
+            side: p.side,
+            priceRange: p.priceRange,
+            payout: p.payout,
+            won: p.won,
+            createdAt: p.createdAt?.toISOString?.() ?? p.createdAt,
+            user: p.user
+               ? {
+                    id: p.user.id,
+                    walletAddress: p.user.walletAddress,
+                 }
+               : null,
+         }),
+      );
+
+      res.json({
+         success: true,
+         predictions: serializedPredictions,
+      });
+   })
 );
 
 export default router;

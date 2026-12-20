@@ -1,15 +1,26 @@
 #!/usr/bin/env node
 /**
- * Production-readiness scorecard (#197).
+ * Production-readiness scorecard (#197, #282).
  *
- * Walks a small set of "is this repo ready to run in production?"
- * heuristics that don't require running the app, and prints a green/red
- * scorecard. CI calls this; the exit code is non-zero only when a check
- * marked `required` fails, so the scorecard can ship soft "nice to have"
+ * Walks a set of "is this repo ready to run in production?" heuristics
+ * that don't require running the app, and prints a green/red scorecard.
+ * CI calls this; the exit code is non-zero only when a check marked
+ * `required` fails, so the scorecard can ship soft "nice to have"
  * checks without blocking merges right away.
  *
  * Each check returns:
  *   { name, status: "pass" | "warn" | "fail", required: boolean, detail: string }
+ *
+ * New in #282: checks for tests configured, OpenAPI tooling, env example
+ * completeness, and migration health.
+ *
+ * New in #632: three recurring production gaps are checked individually —
+ *   - docs/architecture.md exists (file check),
+ *   - the auth router registers a JWT refresh route (source heuristic),
+ *   - GET /metrics sits behind an auth guard everywhere it is mounted
+ *     (source heuristic).
+ * The heuristics read route registrations with comments stripped, so a
+ * stray mention of "refresh" or "auth" in a docblock cannot satisfy them.
  *
  * Why this lives as a plain Node script:
  *   - It runs before the TypeScript build, so it can flag a missing
@@ -124,6 +135,249 @@ const checks = [
   },
 ];
 
+const CRITICAL_ENV_VARS = [
+  "DATABASE_URL",
+  "JWT_SECRET",
+  "PORT",
+  "SOROBAN_CONTRACT_ID",
+  "SOROBAN_RPC_URL",
+];
+
+// Collect all check-related helper functions after the checks array
+// to avoid hoisting issues. New checks are added to the `checks` array.
+const { statSync, readdirSync } = fs;
+
+function migrationDirs() {
+  const dir = path.join(ROOT, "prisma", "migrations");
+  if (!fs.existsSync(dir)) return [];
+  return readdirSync(dir)
+    .map((e) => path.join(dir, e))
+    .filter((p) => statSync(p).isDirectory())
+    .sort();
+}
+
+function specFilesExist() {
+  const testDir = path.join(ROOT, "src", "tests");
+  if (!fs.existsSync(testDir)) return false;
+  return readdirSync(testDir).some((f) => f.endsWith(".spec.ts"));
+}
+
+function missingEnvVars() {
+  const env = readFileMaybe(".env.example");
+  if (!env) return CRITICAL_ENV_VARS;
+  return CRITICAL_ENV_VARS.filter(
+    (v) => !new RegExp(`^${v}\\s*=`, "m").test(env),
+  );
+}
+
+// ── Source heuristics (#632) ────────────────────────────────────────
+// These inspect how routes are *registered*, not whether a word appears
+// somewhere in the file, so comments are removed before matching.
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+/** True when the auth router registers a handler on the `/refresh` path. */
+function hasRefreshRoute(authRoutesSource) {
+  if (!authRoutesSource) return false;
+  return /\brouter\.(post|put|patch|get)\(\s*["'`]\/refresh["'`]\s*,/.test(
+    stripComments(authRoutesSource),
+  );
+}
+
+// Middleware names that count as explicit protection for /metrics: the
+// repo's require*/authenticate* guards, or a token / API key / allowlist check.
+const METRICS_GUARD_PATTERN =
+  /\b(require[A-Z]\w*|authenticate\w*|verify\w*Token\w*|\w*[Aa]llow[Ll]ist\w*|\w*[Aa]pi[Kk]ey\w*)\b/;
+
+/**
+ * True when the metrics router's scrape handler (`router.get("/")`) has a
+ * guard middleware in front of it AND every `/metrics` mount in the app
+ * factory serves that router (so no unguarded inline handler shadows it).
+ */
+function metricsRouteIsProtected(metricsRoutesSource, appFactorySource) {
+  if (!metricsRoutesSource || !appFactorySource) return false;
+
+  const routes = stripComments(metricsRoutesSource);
+  // Everything between the path and the handler's parameter list is the
+  // middleware chain, e.g. `router.get("/", requirePublicMetricsAuth, async (`.
+  const scrape = routes.match(
+    /\brouter\.get\(\s*["'`]\/["'`]\s*,([\s\S]*?)(?:async\s*)?\(\s*_?req\b/,
+  );
+  if (!scrape || !METRICS_GUARD_PATTERN.test(scrape[1])) return false;
+
+  const factory = stripComments(appFactorySource);
+  const routerImport = factory.match(
+    /import\s+(\w+)\s+from\s+["']\.\/routes\/metrics\.routes["']/,
+  );
+  if (!routerImport) return false;
+
+  const mounts = [
+    ...factory.matchAll(
+      /\.(?:use|get|all)\(\s*["'`]\/metrics["'`]\s*,\s*([^)]*)\)/g,
+    ),
+  ];
+  return (
+    mounts.length > 0 &&
+    mounts.every((mount) => mount[1].trim() === routerImport[1])
+  );
+}
+
+/**
+ * True when the Dockerfile copies `vendor` (which contains
+ * `vendor/xelma-bindings` referenced by package.json's `file:vendor/xelma-bindings`
+ * dependency) into both the dependency/build and production runner stages.
+ */
+function dockerfileCopiesVendor(dockerfileSource) {
+  if (!dockerfileSource) return false;
+  const lines = dockerfileSource
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  const copyVendorMatches = lines.filter((line) =>
+    /^COPY\s+(?:--from=\S+\s+)?(?:\.\/)?vendor(?:\/xelma-bindings)?\s+/i.test(
+      line,
+    ),
+  );
+  // Expect vendor to be copied in both deps/build and runner stages (at least 2 COPY directives,
+  // or 1 for single-stage Dockerfiles).
+  const stageCount = lines.filter((line) => /^FROM\s+/i.test(line)).length;
+  const requiredCopies = stageCount >= 3 ? 2 : 1;
+  return copyVendorMatches.length >= requiredCopies;
+}
+
+const newChecks = [
+  // ── Tests configured ──────────────────────────────────────────────
+  {
+    name: "Jest configuration is in place",
+    required: true,
+    run: () =>
+      fileExists("jest.config.ts") || fileExists("jest.config.js"),
+    detail:
+      "Jest config (jest.config.ts or jest.config.js) is required. Without it, `npm test` cannot run the test suite.",
+  },
+  {
+    name: "Test spec files exist in src/tests/",
+    required: true,
+    run: () => specFilesExist(),
+    detail:
+      "No .spec.ts files found in src/tests/. Add at least one test to establish the test suite and validate the Jest setup.",
+  },
+
+  // ── OpenAPI tooling ───────────────────────────────────────────────
+  {
+    name: "OpenAPI spec generation source exists",
+    required: true,
+    run: () => fileExists("src/scripts/generate-openapi.ts"),
+    detail:
+      "The OpenAPI generator at src/scripts/generate-openapi.ts is missing. It auto-documents all API routes from Express annotations.",
+  },
+  {
+    name: "OpenAPI spec verification script exists",
+    required: true,
+    run: () => fileExists("scripts/verify-openapi-sync.js"),
+    detail:
+      "scripts/verify-openapi-sync.js checks that the generated openapi.json includes all required route paths. Create it or restore it from version control.",
+  },
+  {
+    name: "Generated OpenAPI spec is committed",
+    required: true,
+    run: () => fileExists("docs/openapi.json"),
+    detail:
+      "docs/openapi.json is the committed API contract. Regenerate it with `npm run build && npm run docs:openapi` and commit the result.",
+  },
+
+  // ── .env.example completeness ─────────────────────────────────────
+  {
+    name: "Critical env vars are documented in .env.example",
+    required: true,
+    run: () => missingEnvVars().length === 0,
+    detail: (() => {
+      const missing = missingEnvVars();
+      if (missing.length === 0) return "";
+      return (
+        `.env.example is missing required env vars: ${missing.join(", ")}. ` +
+        "Add placeholder entries so operators know what configuration is needed."
+      );
+    })(),
+  },
+
+  // ── Migration health ──────────────────────────────────────────────
+  {
+    name: "Database migrations exist",
+    required: true,
+    run: () => migrationDirs().length > 0,
+    detail:
+      "No migrations found in prisma/migrations/. Run `npx prisma migrate dev --name init` to create the initial migration.",
+  },
+  {
+    name: "Schema and migrations appear in sync (mtime check)",
+    required: true,
+    run: () => {
+      const schema = path.join(ROOT, "prisma", "schema.prisma");
+      if (!fs.existsSync(schema)) return false;
+      const dirs = migrationDirs();
+      if (dirs.length === 0) return false;
+      const schemaMtime = statSync(schema).mtimeMs;
+      const latestMtime = statSync(dirs[dirs.length - 1]).mtimeMs;
+      return schemaMtime <= latestMtime + 1000; // 1s tolerance for filesystem skew
+    },
+    detail:
+      "prisma/schema.prisma was modified more recently than the latest migration directory. Run `npx prisma migrate dev` to generate a migration for pending schema changes.",
+  },
+  {
+    name: "Latest migration directory contains migration.sql",
+    required: true,
+    run: () => {
+      const dirs = migrationDirs();
+      if (dirs.length === 0) return false;
+      return readdirSync(dirs[dirs.length - 1]).some((f) =>
+        f.endsWith(".sql"),
+      );
+    },
+    detail:
+      "The most recent migration directory is missing migration.sql. It may be corrupt. Run `npx prisma migrate dev` to regenerate.",
+  },
+
+  // ── Recurring production gaps (#632) ──────────────────────────────
+  {
+    name: "Architecture documentation exists (docs/architecture.md)",
+    required: true,
+    run: () => fileExists("docs/architecture.md"),
+    detail:
+      "docs/architecture.md is missing. Operators and new contributors need a written map of the runtime (entrypoints, layers, background jobs) before running this in production.",
+  },
+  {
+    name: "Auth routes expose a JWT refresh endpoint",
+    required: true,
+    run: () => hasRefreshRoute(readFileMaybe("src/routes/auth.routes.ts")),
+    detail:
+      "No `router.post(\"/refresh\", ...)` registration found in src/routes/auth.routes.ts. Without a refresh route, clients must redo the full wallet-signature challenge every time a JWT expires.",
+  },
+  {
+    name: "/metrics is protected by an auth guard",
+    required: true,
+    run: () =>
+      metricsRouteIsProtected(
+        readFileMaybe("src/routes/metrics.routes.ts"),
+        readFileMaybe("src/app-factory.ts"),
+      ),
+    detail:
+      "GET /metrics does not appear to be guarded. src/routes/metrics.routes.ts must register the scrape handler behind an auth middleware (e.g. requirePublicMetricsAuth), and every `/metrics` mount in src/app-factory.ts must serve that router. An open /metrics leaks route names, traffic volumes and process internals.",
+  },
+  {
+    name: "Dockerfile copies vendor/xelma-bindings into image",
+    required: true,
+    run: () => dockerfileCopiesVendor(readFileMaybe("Dockerfile")),
+    detail:
+      "Dockerfile must COPY vendor/ (containing vendor/xelma-bindings) into dependency and production runner stages so `npm ci` resolves `file:vendor/xelma-bindings` and Soroban bindings can be imported at runtime.",
+  },
+];
+
+checks.push(...newChecks);
+
 function statusFor(result) {
   if (result.passed) return "pass";
   return result.required ? "fail" : "warn";
@@ -179,4 +433,15 @@ function main() {
   }
 }
 
-main();
+// Run when invoked as a script; export the pure heuristics so they can be
+// unit tested against fixture source without touching the real repo files.
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  stripComments,
+  hasRefreshRoute,
+  metricsRouteIsProtected,
+  dockerfileCopiesVendor,
+};
