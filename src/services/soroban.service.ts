@@ -5,6 +5,7 @@ import logger from "../utils/logger";
 import { toDecimal } from "../utils/decimal.util";
 import { stroopsToXlm } from "../utils/payout.util";
 import { withTimeout, TimeoutResult } from "../utils/timeout-wrapper";
+import { logSorobanRpcFailure } from "./soroban-rpc-log";
 import { CircuitBreaker, CircuitBreakerOpenError } from "../utils/circuit-breaker";
 import { createConcurrencyLimiter } from "../utils/backpressure";
 import { BackpressureError } from "../utils/errors";
@@ -272,11 +273,20 @@ export class SorobanService {
 
       sorobanRpcCallsTotal.inc({ operation: operationName, outcome: "failure" });
 
+      const durationMs = Date.now() - startMs;
+      logSorobanRpcFailure({
+        method: operationName,
+        network: config.soroban.network,
+        contractId: config.soroban.contractId,
+        durationMs,
+        error,
+      });
+
       if (error instanceof Error) {
         return {
           success: false,
           error,
-          durationMs: 0,
+          durationMs,
           retriesUsed: 0,
           timedOut: error.message.includes("timeout"),
         };
@@ -285,7 +295,7 @@ export class SorobanService {
       return {
         success: false,
         error: new Error(String(error)),
-        durationMs: 0,
+        durationMs,
         retriesUsed: 0,
         timedOut: false,
       };
