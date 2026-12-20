@@ -27,11 +27,12 @@
  *
  * Options (env vars):
  *   SMOKE_BASE_URL      Base URL (overridden by argv[2] if provided)
+ *   SMOKE_PROFILE       "full" (default) or "hackathon" (uses /api/health, skips DB-backed checks)
  *   SMOKE_TIMEOUT_MS    Per-request timeout in ms  (default: 10000)
  *   SMOKE_RETRIES       Retry count for transient failures (default: 3)
  *   SMOKE_RETRY_DELAY   Delay between retries in ms (default: 3000)
- *   SMOKE_SOCKET        Set to "false" to skip the WebSocket check
- *   HEALTHCHECK_PATH    Health path (default: /health, e.g. /api/health in hackathon mode)
+ *   SMOKE_SOCKET        Set to "false" to skip the WebSocket check (default: false in hackathon profile)
+ *   HEALTHCHECK_PATH    Health path (default: /health in full profile, /api/health in hackathon profile)
  */
 
 'use strict';
@@ -42,14 +43,25 @@ const url   = require('url');
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
-const BASE_URL     = (process.argv[2] || process.env.SMOKE_BASE_URL || '').replace(/\/$/, '');
-const TIMEOUT_MS   = Number(process.env.SMOKE_TIMEOUT_MS  ?? 10_000);
-const RETRIES      = Number(process.env.SMOKE_RETRIES     ?? 3);
-const RETRY_DELAY  = Number(process.env.SMOKE_RETRY_DELAY ?? 3_000);
-const SKIP_SOCKET  = (process.env.SMOKE_SOCKET ?? 'true') === 'false';
-const HEALTHCHECK_PATH = (process.env.HEALTHCHECK_PATH || '/health').startsWith('/')
-  ? (process.env.HEALTHCHECK_PATH || '/health')
-  : `/${process.env.HEALTHCHECK_PATH}`;
+const BASE_URL      = (process.argv[2] || process.env.SMOKE_BASE_URL || '').replace(/\/$/, '');
+const SMOKE_PROFILE = (process.env.SMOKE_PROFILE || 'full').toLowerCase();
+const TIMEOUT_MS    = Number(process.env.SMOKE_TIMEOUT_MS  ?? 10_000);
+const RETRIES       = Number(process.env.SMOKE_RETRIES     ?? 3);
+const RETRY_DELAY   = Number(process.env.SMOKE_RETRY_DELAY ?? 3_000);
+
+if (SMOKE_PROFILE !== 'full' && SMOKE_PROFILE !== 'hackathon') {
+  console.error('');
+  console.error(`  ERROR: Invalid SMOKE_PROFILE "${SMOKE_PROFILE}". Expected "full" or "hackathon".`);
+  console.error('');
+  process.exit(1);
+}
+
+const DEFAULT_HEALTH_PATH = SMOKE_PROFILE === 'hackathon' ? '/api/health' : '/health';
+const rawHealthPath = process.env.HEALTHCHECK_PATH || DEFAULT_HEALTH_PATH;
+const HEALTHCHECK_PATH = rawHealthPath.startsWith('/') ? rawHealthPath : `/${rawHealthPath}`;
+const SKIP_SOCKET = process.env.SMOKE_SOCKET !== undefined
+  ? process.env.SMOKE_SOCKET === 'false'
+  : SMOKE_PROFILE === 'hackathon';
 
 if (!BASE_URL) {
   console.error('');
@@ -218,13 +230,39 @@ async function checkPrice() {
   };
 }
 
+async function checkPrices() {
+  const { status, body } = await get('/api/prices');
+
+  const ok = status === 200;
+  const payload = body?.data ?? body;
+  const hasPrices = ok && payload && typeof payload === 'object' && Object.keys(payload).length > 0;
+
+  return {
+    name:     'GET /api/prices',
+    required: true,
+    passed:   Boolean(hasPrices),
+    warn:     false,
+    detail:   !ok
+      ? `Unexpected HTTP ${status}`
+      : !hasPrices
+        ? 'Response missing price map'
+        : `assets=${Object.keys(payload).join(',')}`,
+  };
+}
+
 async function checkLeaderboard() {
   const { status, body } = await get('/api/leaderboard');
 
   const ok = status === 200;
-  // Accept either a plain array or a paginated { data: [...] } wrapper
+  // Accept a plain array, { data: [...] }, or sendSuccess({ leaderboard: [...] })
   const entries = ok
-    ? (Array.isArray(body) ? body : (Array.isArray(body?.data) ? body.data : null))
+    ? (Array.isArray(body)
+        ? body
+        : Array.isArray(body?.data)
+          ? body.data
+          : Array.isArray(body?.data?.leaderboard)
+            ? body.data.leaderboard
+            : null)
     : null;
   const hasEntries = entries !== null;
 
@@ -236,7 +274,7 @@ async function checkLeaderboard() {
     detail:   !ok
       ? `Unexpected HTTP ${status}`
       : !hasEntries
-        ? 'Response is not an array and has no `.data` array'
+        ? 'Response is not an array and has no `.data` or `.data.leaderboard` array'
         : `${entries.length} entries returned`,
   };
 }
@@ -313,16 +351,24 @@ async function runChecks() {
   console.log(bold('Xelma Backend — Deployment Smoke Test'));
   console.log(bold('======================================'));
   console.log(dim(`  Target:  ${BASE_URL}`));
+  console.log(dim(`  Profile: ${SMOKE_PROFILE}  |  Health: ${HEALTHCHECK_PATH}`));
   console.log(dim(`  Timeout: ${TIMEOUT_MS}ms  |  Retries: ${RETRIES}  |  Retry delay: ${RETRY_DELAY}ms`));
   console.log('');
 
-  const checkFns = [
-    { fn: checkHealth,       label: HEALTHCHECK_PATH },
-    { fn: checkActiveRound,  label: '/api/rounds' },
-    { fn: checkPrice,        label: '/api/price' },
-    { fn: checkLeaderboard,  label: '/api/leaderboard' },
-    ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
-  ];
+  const checkFns = SMOKE_PROFILE === 'hackathon'
+    ? [
+        { fn: checkHealth,      label: HEALTHCHECK_PATH },
+        { fn: checkPrices,      label: '/api/prices' },
+        { fn: checkLeaderboard, label: '/api/leaderboard' },
+        ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
+      ]
+    : [
+        { fn: checkHealth,       label: HEALTHCHECK_PATH },
+        { fn: checkActiveRound,  label: '/api/rounds' },
+        { fn: checkPrice,        label: '/api/price' },
+        { fn: checkLeaderboard,  label: '/api/leaderboard' },
+        ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
+      ];
 
   const results = [];
 

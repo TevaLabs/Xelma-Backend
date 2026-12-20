@@ -21,13 +21,30 @@ const router = Router();
  *               items:
  *                 type: object
  */
-router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const result = await getRepositories().leaderboard.listLeaderboard(100, 0);
-    const { pagination, ...data } = result as unknown as Record<string, unknown> & { pagination?: Record<string, unknown> };
+    const rawLimit = Number(req.query.limit);
+    const rawOffset = Number(req.query.offset);
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 500 ? rawLimit : 100;
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+    const result = await getRepositories().leaderboard.listLeaderboard(limit, offset);
+    if (Array.isArray(result)) {
+      const pagination = {
+        limit,
+        offset,
+        total: result.length,
+        hasNextPage: false,
+      };
+      return sendSuccess(res, { leaderboard: result }, { pagination });
+    }
+
+    const { pagination, ...data } = result as unknown as Record<string, unknown> & {
+      pagination?: Record<string, unknown>;
+    };
     return sendSuccess(
       res,
-      Array.isArray(result) ? { leaderboard: result } : data,
+      data,
       pagination ? { pagination } : undefined,
     );
   } catch (err) {

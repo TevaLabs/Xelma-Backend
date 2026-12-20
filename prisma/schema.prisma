@@ -463,6 +463,7 @@ model MultiplayerSession {
   @@unique([userId])
   @@index([walletAddress])
   @@index([lastSeenAt])
+  @@index([disconnectedAt])
 }
 
 /// Dead-letter queue row for a notification or websocket dispatch that
