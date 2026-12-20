@@ -118,8 +118,15 @@ jest.mock('../utils/logger', () => ({
     },
 }));
 
-import hackathonService from '../services/hackathon.service';
+import hackathonService, { HackathonService } from '../services/hackathon.service';
 import { toDecimal, decEq, decGte } from '../utils/decimal.util';
+
+describe('HackathonService module', () => {
+    it('loads the default service export without syntax errors', () => {
+        expect(hackathonService).toBeInstanceOf(HackathonService);
+        expect(typeof hackathonService.placeBet).toBe('function');
+    });
+});
 
 describe('HackathonService - placeBet', () => {
     const userId = 'user-hack-test-1';

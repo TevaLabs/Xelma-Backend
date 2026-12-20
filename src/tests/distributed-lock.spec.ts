@@ -387,6 +387,71 @@ describe('DistributedLock', () => {
          ).toBe(0);
       });
 
+      it('records a failure metric when another run already holds the lock locally', async () => {
+         const holder = new DistributedLock('failure-held-local', { ttlSeconds: 10 });
+         await holder.acquire();
+
+         const contender = new DistributedLock('failure-held-local', { ttlSeconds: 10 });
+         expect((await contender.acquire()).acquired).toBe(false);
+
+         expect(
+            await metricValue('distributed_lock_failures_total', {
+               lock: 'failure-held-local',
+               reason: 'held',
+            })
+         ).toBe(1);
+
+         await holder.release();
+      });
+
+      it('records a failure metric when another replica holds the lock', async () => {
+         mockRedis.steal(KEY('failure-held-remote'), 'other-instance');
+         const lock = new DistributedLock('failure-held-remote', {
+            maxRetries: 1,
+            retryDelayMs: 1,
+         });
+
+         expect((await lock.acquire()).acquired).toBe(false);
+
+         expect(
+            await metricValue('distributed_lock_failures_total', {
+               lock: 'failure-held-remote',
+               reason: 'held',
+            })
+         ).toBe(1);
+      });
+
+      it('records a failure metric when Redis is unavailable', async () => {
+         mockRedisAvailable = false;
+         const lock = new DistributedLock('failure-redis-down');
+
+         expect((await lock.acquire()).acquired).toBe(false);
+
+         expect(
+            await metricValue('distributed_lock_failures_total', {
+               lock: 'failure-redis-down',
+               reason: 'redis_unavailable',
+            })
+         ).toBe(1);
+      });
+
+      it('records a failure metric when lock acquisition errors', async () => {
+         mockRedis.failAllCommands = new Error('CONNRESET');
+         const lock = new DistributedLock('failure-redis-error', {
+            maxRetries: 1,
+            retryDelayMs: 1,
+         });
+
+         expect((await lock.acquire()).acquired).toBe(false);
+
+         expect(
+            await metricValue('distributed_lock_failures_total', {
+               lock: 'failure-redis-error',
+               reason: 'error',
+            })
+         ).toBe(1);
+      });
+
       it('counts a lock lost to another instance as a steal', async () => {
          const lock = new DistributedLock('steal-metric', {
             ttlSeconds: 10,
