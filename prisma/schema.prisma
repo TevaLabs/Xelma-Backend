@@ -615,16 +615,16 @@ model AuditLog {
 // =======================
 
 model MockRound {
-  id              String @id
+  id              String   @id
   asset           String
   mode            String
   status          String
-  startPrice      Float  @map("start_price")
-  poolUp          Float? @map("pool_up")
-  poolDown        Float? @map("pool_down")
-  totalPool       Float? @map("total_pool")
-  predictionCount Int?   @map("prediction_count")
-  closesAt        String @map("closes_at")
+  startPrice      Decimal  @db.Decimal(20, 8) @map("start_price")
+  poolUp          Decimal? @db.Decimal(20, 8) @map("pool_up")
+  poolDown        Decimal? @db.Decimal(20, 8) @map("pool_down")
+  totalPool       Decimal? @db.Decimal(20, 8) @map("total_pool")
+  predictionCount Int?     @map("prediction_count")
+  closesAt        String   @map("closes_at")
 
   @@map("hackathon_rounds")
 }
@@ -647,18 +647,18 @@ model MockBet {
   id             Int       @id @default(autoincrement())
   roundId        String    @map("round_id")
   address        String
-  amount         Float
+  amount         Decimal   @db.Decimal(20, 8)
   side           String?
-  predictedPrice Float?    @map("predicted_price")
+  predictedPrice Decimal?  @db.Decimal(20, 8) @map("predicted_price")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   @@map("hackathon_bets")
 }
 
 model MockPlatformStat {
-  id                   Int   @id @default(1)
+  id                   Int     @id @default(1)
   totalRounds          Int
-  totalVxlmDistributed Float
+  totalVxlmDistributed Decimal @db.Decimal(20, 8)
   activePlayers        Int
   totalBetsPlaced      Int
 }

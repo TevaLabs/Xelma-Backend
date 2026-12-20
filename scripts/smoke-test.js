@@ -138,17 +138,15 @@ async function withRetry(fn, label) {
 async function checkHealth() {
   const { status, body } = await get(HEALTHCHECK_PATH);
 
-  // Accept 200 (healthy) or 503 (degraded but responding).
-  // A 503 with a valid body means the server is up but a dependency is
-  // struggling — still better than a network error / deploy crash.
+  // Accept 200 (healthy/degraded) or 503 (unhealthy/degraded but responding).
+  // A 503 with a valid status payload means the server is up and reporting
+  // its dependency state accurately.
   const responding = status === 200 || status === 503;
   const healthStatus = body?.status ?? body?.data?.status;
   const hasStatus  = typeof healthStatus === 'string';
 
-  // Treat "degraded" as a warning rather than a hard failure so a transient
-  // DB blip does not permanently fail the pipeline.
-  const healthy    = status === 200 && (healthStatus === 'healthy' || healthStatus === 'ok');
-  const degraded   = (status === 503 || healthStatus === 'degraded') && hasStatus;
+  const unhealthy  = healthStatus === 'unhealthy';
+  const degraded   = (status === 503 || healthStatus === 'degraded' || unhealthy) && hasStatus;
 
   const uptime = body?.uptime ?? body?.data?.uptime;
 
@@ -161,9 +159,11 @@ async function checkHealth() {
       ? `Unexpected HTTP ${status}`
       : !hasStatus
         ? 'Response body missing `status` field'
-        : degraded
-          ? `Service is degraded (status=${healthStatus}) — dependency issue`
-          : `status=${healthStatus}${uptime !== undefined ? `, uptime=${typeof uptime === 'number' ? uptime.toFixed(1) : uptime}s` : ''}`,
+        : unhealthy
+          ? `Service is unhealthy (HTTP ${status}, status=${healthStatus}) — critical dependency issue`
+          : degraded
+            ? `Service is degraded (HTTP ${status}, status=${healthStatus}) — dependency issue`
+            : `status=${healthStatus}${uptime !== undefined ? `, uptime=${typeof uptime === 'number' ? uptime.toFixed(1) : uptime}s` : ''}`,
   };
 }
 
