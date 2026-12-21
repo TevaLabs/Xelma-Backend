@@ -994,6 +994,12 @@ npm run prisma:migrate
 npm run db:seed
 ```
 
+The seed also creates demo `ADMIN` and `ORACLE` users for local role-based access testing, next to the regular demo user. To sign in as them you need the secret keys, so point the seed at wallets you control (the placeholders it uses otherwise cannot sign a login challenge). Re-running the seed re-applies the roles:
+
+```bash
+SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
+```
+
 #### Migration story (one schema, one command)
 
 This project uses **Prisma as the single migration tool** against the PostgreSQL database:
