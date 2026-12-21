@@ -42,6 +42,9 @@ const REQUIRED_OPERATIONS: RequiredOperation[] = [
   // Leaderboard batch lookups (src/routes/leaderboard.routes.ts)
   { path: "/api/leaderboard/batch", method: "post", statuses: ["200"] },
 
+  // Tournaments (src/routes/tournaments.routes.ts)
+  { path: "/api/tournaments/{id}/join", method: "post", statuses: ["200", "400", "401", "404", "409"] },
+
   // Admin operational visibility
   { path: "/api/admin/metrics/rate-limits", method: "get", statuses: ["200"] },
   { path: "/api/admin/dead-letter", method: "get", statuses: [] },

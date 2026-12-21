@@ -329,6 +329,76 @@ describe('TournamentService.joinTournament (Issue #412)', () => {
       expect(results.filter((r) => r instanceof Error)).toHaveLength(0);
       expect(mockTransaction).toHaveBeenCalledTimes(5);
     });
+
+    it('maps Prisma P2002 on participant insert to ConflictError instead of bubbling a 500-inducing DB error', async () => {
+      mockTournamentFindUnique.mockResolvedValueOnce(baseTournament);
+      mockTournamentFindUnique.mockResolvedValueOnce(baseTournament);
+      mockParticipantFindUnique.mockResolvedValueOnce(null);
+      mockWaitlistFindUnique.mockResolvedValueOnce(null);
+      const p2002 = Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002',
+        meta: { target: ['tournamentId', 'userId'] },
+      });
+      mockParticipantCreate.mockRejectedValueOnce(p2002);
+      mockTransaction.mockImplementation(async (cb: any) => {
+        if (typeof cb === 'function') return await cb(mockTx);
+        return [];
+      });
+
+      const err = await tournamentService
+        .joinTournament('user-1', 't-001')
+        .catch((e) => e);
+
+      expect(err).toBeInstanceOf(ConflictError);
+      expect(err.statusCode).toBe(409);
+      expect(err.message).toBe('Already joined this tournament');
+      expect(mockTournamentUpdate).not.toHaveBeenCalled();
+    });
+
+    it('maps Prisma P2002 on waitlist insert to ConflictError', async () => {
+      mockTournamentFindUnique.mockResolvedValueOnce(baseTournament);
+      mockTournamentFindUnique.mockResolvedValueOnce({
+        ...baseTournament,
+        currentParticipants: 10,
+        maxParticipants: 10,
+      });
+      mockParticipantFindUnique.mockResolvedValueOnce(null);
+      mockWaitlistFindUnique.mockResolvedValueOnce(null);
+      mockWaitlistFindFirst.mockResolvedValueOnce(null);
+      const p2002 = Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002',
+        meta: { modelName: 'TournamentWaitlist', target: ['tournamentId', 'userId'] },
+      });
+      mockWaitlistCreate.mockRejectedValueOnce(p2002);
+      mockTransaction.mockImplementation(async (cb: any) => {
+        if (typeof cb === 'function') return await cb(mockTx);
+        return [];
+      });
+
+      const err = await tournamentService
+        .joinTournament('user-1', 't-001')
+        .catch((e) => e);
+
+      expect(err).toBeInstanceOf(ConflictError);
+      expect(err.statusCode).toBe(409);
+      expect(err.message).toBe('Already on the tournament waitlist');
+    });
+
+    it('rethrows non-P2002 database errors unchanged', async () => {
+      mockTournamentFindUnique.mockResolvedValueOnce(baseTournament);
+      mockTournamentFindUnique.mockResolvedValueOnce(baseTournament);
+      mockParticipantFindUnique.mockResolvedValueOnce(null);
+      mockWaitlistFindUnique.mockResolvedValueOnce(null);
+      mockParticipantCreate.mockRejectedValueOnce(new Error('Connection terminated'));
+      mockTransaction.mockImplementation(async (cb: any) => {
+        if (typeof cb === 'function') return await cb(mockTx);
+        return [];
+      });
+
+      await expect(
+        tournamentService.joinTournament('user-1', 't-001'),
+      ).rejects.toThrow('Connection terminated');
+    });
   });
 });
 

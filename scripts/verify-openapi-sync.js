@@ -112,8 +112,6 @@ const EXEMPT_FROM_SPEC = new Set([
   'DELETE /api/notifications',
   'GET /api/tournaments/{id}',
   'GET /api/tournaments/:id',
-  'POST /api/tournaments/{id}/join',
-  'POST /api/tournaments/:id/join',
 ]);
 
 /**
