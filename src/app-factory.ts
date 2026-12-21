@@ -46,12 +46,12 @@ import statsRoutes from './routes/stats';
 import indexRoutes from './routes/index';
 import pricesRoutes, { legacyXlmPriceRouter } from './routes/prices';
 
-// The two entrypoints deliberately serve different round and leaderboard
-// surfaces: the full app exposes the production routers, the hackathon app
-// exposes the mock/demo ones. Both are mounted through this factory so the
-// choice is explicit rather than implied by which file you happen to read.
-// Rounds are no longer mode-specific: #389 consolidated `routes/rounds.ts` and
-// `routes/round.routes.ts` into this single router, which both modes mount.
+// Rounds are shared: both modes mount the single `routes/rounds.routes.ts`
+// router (#389 consolidated the old mock/production round routers into it).
+// The leaderboard router is still mode-specific: the full app exposes the
+// production router and the hackathon app exposes the mock/demo one. Both are
+// mounted through this factory so the choice is explicit rather than implied
+// by which file you happen to read.
 import roundsRoutes from './routes/rounds.routes';
 import fullLeaderboardRoutes from './routes/leaderboard.routes';
 import hackathonLeaderboardRoutes from './routes/leaderboard';
