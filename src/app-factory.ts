@@ -65,6 +65,7 @@ import { notFoundHandler } from './middleware/notFound';
 import { errorHandler as hackathonErrorHandler } from './middleware/errorHandler';
 import { errorHandler as fullErrorHandler } from './middleware/errorHandler.middleware';
 import { getHttpCorsOrigins } from './utils/cors';
+import { resolveTrustProxy } from './utils/trust-proxy';
 import { swaggerSpec } from './docs/openapi';
 import { hackathonSwaggerSpec } from './docs/hackathon-openapi';
 import config from './config';
@@ -337,6 +338,12 @@ export function createApp(options: CreateAppOptions = {}): Application {
   const features = resolveFeatures(mode, options.features);
 
   const app: Application = express();
+
+  // Client IP for per-IP rate limiting (#1055). Off by default so direct
+  // clients cannot spoof X-Forwarded-For; behind a known proxy set
+  // TRUST_PROXY to the hop count (e.g. 1 on Render) or the proxy subnets.
+  // Never blanket `true` — see src/utils/trust-proxy.ts.
+  app.set('trust proxy', resolveTrustProxy());
 
   mountBaseMiddleware(app, mode);
 
