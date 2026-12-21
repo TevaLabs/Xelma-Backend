@@ -102,6 +102,29 @@ npm test               # run the test suite
 npm run build          # compile to dist/
 ```
 
+## Keeping the Postman collection in sync with OpenAPI
+
+`docs/postman-collection.json` is a generated artifact derived from
+`docs/openapi.json` through `openapi-to-postmanv2`. Do not edit it by hand.
+Whenever you add, remove, rename, or re-document a route, refresh both files
+from the route JSDoc and commit the result:
+
+```bash
+npm run build          # the OpenAPI generator lives in dist/
+npm run docs:openapi   # refresh docs/openapi.json from route JSDoc
+npm run docs:postman   # regenerate docs/postman-collection.json
+npm run check:postman  # verify the committed collection matches the spec
+```
+
+`npm run docs:generate` runs `docs:openapi` and `docs:postman` in one step.
+No server or database is required for any of these commands.
+
+CI enforces this in the `contract-drift` job: `npm run check:postman` fails the
+pull request when a folder, request, HTTP method, or URL in the regenerated
+collection no longer matches the committed `docs/postman-collection.json`.
+`npm run docs:verify` runs the same Postman check locally alongside the OpenAPI
+and socket-catalog drift checks.
+
 ## Database migrations
 
 Prisma is the single database ORM and migration tool. The schema lives in

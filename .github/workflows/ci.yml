@@ -114,7 +114,13 @@ jobs:
           path: dist/
 
       - name: Check OpenAPI contract drift
-        run: npm run docs:verify
+        run: npm run check:contract
+
+      - name: Check Postman collection drift
+        run: npm run check:postman
+
+      - name: Check socket catalog drift
+        run: npm run check:socket-catalog
 
   test-unit:
     name: test (unit)
