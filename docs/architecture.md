@@ -10,6 +10,8 @@ For the runtime-mode flag matrix (`DATA_MODE`, `BET_STUB_MODE`, etc.) see
 
 ## Entrypoints
 
+### App factory
+
 The repo ships **two Express applications** built from a single factory.
 `src/app-factory.ts` owns all HTTP wiring — middleware, route mounting, CORS,
 error handlers — and exposes a `createApp({ mode })` function. The
@@ -155,7 +157,15 @@ use the utilities in `src/utils/decimal.util.ts` — never native JS floats.
 
 ## Observability
 
-`GET /health` provides liveness/readiness checks. `GET /metrics` serves
+`GET /health` provides liveness/readiness checks. When `REDIS_URL` is set, a
+Redis ping failure (`degraded`/`unavailable`) makes the overall status
+`degraded`; set `HEALTH_REDIS_FAILURE_STATUS=unhealthy` to make it `unhealthy`
+(HTTP 503). Without `REDIS_URL`, Redis is reported as `bypassed` and does not
+lower the status.
+
+`GET /metrics` exports outbox backlog gauges (`outbox_pending_count`,
+`outbox_processing_count`, `outbox_backlog_max_age_seconds`) refreshed by the
+outbox poller. `GET /metrics` serves
 Prometheus text exposition from `src/routes/metrics.routes.ts` and is gated by
 `requirePublicMetricsAuth`: anonymous scrape is available only when no token is
 configured and `NODE_ENV != production`. Otherwise a `METRICS_SCRAPE_TOKEN`

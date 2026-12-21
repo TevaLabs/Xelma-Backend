@@ -717,7 +717,10 @@ The hackathon service maps port `3001` and probes `/api/live`. The full
 Compose service probes `/health/ready`, which returns HTTP 503 when its
 PostgreSQL dependency is unavailable. `GET /health` also returns HTTP 503 when
 the overall status is `unhealthy` (and optionally when `degraded` if
-`HEALTH_DEGRADED_STATUS=503` is set).
+`HEALTH_DEGRADED_STATUS=503` is set). When `REDIS_URL` is configured and the
+Redis ping fails, overall status is `degraded` (or `unhealthy` with
+`HEALTH_REDIS_FAILURE_STATUS=unhealthy`); without `REDIS_URL`, Redis reports
+`bypassed` and does not lower the status.
 
 #### Vendored Soroban bindings in Docker builds
 
