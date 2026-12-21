@@ -1,3 +1,83 @@
+import fs from 'fs';
+import logger from './logger';
+
+/**
+ * Default chat profanity blocklist used when no custom list is configured
+ * via CHAT_PROFANITY_LIST_PATH or CHAT_PROFANITY_LIST (Issue #1124).
+ */
+export const DEFAULT_PROFANITY_LIST: readonly string[] = [
+  'fuck',
+  'shit',
+  'ass',
+  'bitch',
+  'damn',
+  'bastard',
+  'crap',
+  'dick',
+  'piss',
+  'cunt',
+];
+
+function sanitizeBlocklistEntries(entries: unknown[]): string[] {
+  return entries
+    .filter((item): item is string => typeof item === 'string')
+    .map((word) => word.trim().toLowerCase())
+    .filter((word) => word.length > 0);
+}
+
+/**
+ * Load the chat profanity blocklist from a JSON file (CHAT_PROFANITY_LIST_PATH)
+ * or comma-separated env var (CHAT_PROFANITY_LIST), falling back to
+ * DEFAULT_PROFANITY_LIST when unset, empty, or unreadable.
+ */
+export function loadProfanityBlocklist(options?: {
+  filePath?: string;
+  envList?: string;
+}): string[] {
+  const filePath = (options?.filePath ?? process.env.CHAT_PROFANITY_LIST_PATH ?? '').trim();
+  if (filePath.length > 0) {
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      const rawEntries = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { words?: unknown }).words)
+          ? (parsed as { words: unknown[] }).words
+          : null;
+      if (rawEntries) {
+        const words = sanitizeBlocklistEntries(rawEntries);
+        if (words.length > 0) {
+          return words;
+        }
+      }
+      logger.warn(
+        `CHAT_PROFANITY_LIST_PATH (${filePath}) did not contain a non-empty word list; falling back to defaults`,
+      );
+    } catch (error) {
+      logger.warn(
+        `Failed to load CHAT_PROFANITY_LIST_PATH (${filePath}); falling back to defaults: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  const envList = options?.envList ?? process.env.CHAT_PROFANITY_LIST;
+  if (typeof envList === 'string' && envList.trim().length > 0) {
+    const words = sanitizeBlocklistEntries(envList.split(','));
+    if (words.length > 0) {
+      return words;
+    }
+  }
+
+  return [...DEFAULT_PROFANITY_LIST];
+}
+
+/**
+ * Escape special regex characters in a literal word.
+ */
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * Content sanitization utilities for chat and user-generated content
  * Protects against XSS, injection attacks, and content policy violations

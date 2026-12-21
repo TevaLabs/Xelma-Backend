@@ -1,4 +1,7 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 const mockMessageCreate = jest.fn();
 const mockMessageFindMany = jest.fn();
@@ -325,6 +328,100 @@ describe('ChatService — unit tests & XSS regression coverage (Issue #526)', ()
       expect(result.data[1].id).toBe('msg-3');
       expect(result.pagination.hasNextPage).toBe(true);
       expect(typeof result.pagination.nextCursor).toBe('string');
+    });
+  });
+
+  describe('Configurable profanity blocklist (#1124)', () => {
+    const originalEnvList = process.env.CHAT_PROFANITY_LIST;
+    const originalFilePath = process.env.CHAT_PROFANITY_LIST_PATH;
+    const tmpFiles: string[] = [];
+
+    afterEach(() => {
+      if (originalEnvList === undefined) {
+        delete process.env.CHAT_PROFANITY_LIST;
+      } else {
+        process.env.CHAT_PROFANITY_LIST = originalEnvList;
+      }
+      if (originalFilePath === undefined) {
+        delete process.env.CHAT_PROFANITY_LIST_PATH;
+      } else {
+        process.env.CHAT_PROFANITY_LIST_PATH = originalFilePath;
+      }
+      for (const file of tmpFiles.splice(0)) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+      chatService.reloadProfanityList();
+    });
+
+    it('loads custom comma-separated words from CHAT_PROFANITY_LIST without code edits', async () => {
+      delete process.env.CHAT_PROFANITY_LIST_PATH;
+      process.env.CHAT_PROFANITY_LIST = 'rugpull, scamcoin';
+
+      mockMessageCreate.mockImplementation(async ({ data }: any) => ({
+        id: 'msg-custom-env',
+        userId: USER_ID,
+        content: data.content,
+        createdAt: new Date('2026-08-28T12:00:00.000Z'),
+        user: { walletAddress: WALLET_ADDRESS },
+      }));
+
+      const result = await chatService.sendMessage(
+        USER_ID,
+        WALLET_ADDRESS,
+        'Avoid that rugpull scamcoin today',
+      );
+
+      expect(result.content).toBe('Avoid that ******* ******** today');
+    });
+
+    it('loads custom JSON fixture from CHAT_PROFANITY_LIST_PATH', async () => {
+      const fixturePath = path.join(os.tmpdir(), `profanity-fixture-${Date.now()}.json`);
+      fs.writeFileSync(fixturePath, JSON.stringify({ words: ['badtoken', 'phish'] }), 'utf8');
+      tmpFiles.push(fixturePath);
+
+      delete process.env.CHAT_PROFANITY_LIST;
+      process.env.CHAT_PROFANITY_LIST_PATH = fixturePath;
+
+      mockMessageCreate.mockImplementation(async ({ data }: any) => ({
+        id: 'msg-custom-file',
+        userId: USER_ID,
+        content: data.content,
+        createdAt: new Date('2026-08-28T12:00:00.000Z'),
+        user: { walletAddress: WALLET_ADDRESS },
+      }));
+
+      const result = await chatService.sendMessage(
+        USER_ID,
+        WALLET_ADDRESS,
+        'Never click phish or buy badtoken',
+      );
+
+      expect(result.content).toBe('Never click ***** or buy ********');
+    });
+
+    it('falls back to built-in default blocklist when CHAT_PROFANITY_LIST is empty', async () => {
+      delete process.env.CHAT_PROFANITY_LIST_PATH;
+      process.env.CHAT_PROFANITY_LIST = ' ,  ';
+
+      mockMessageCreate.mockImplementation(async ({ data }: any) => ({
+        id: 'msg-fallback',
+        userId: USER_ID,
+        content: data.content,
+        createdAt: new Date('2026-08-28T12:00:00.000Z'),
+        user: { walletAddress: WALLET_ADDRESS },
+      }));
+
+      const result = await chatService.sendMessage(
+        USER_ID,
+        WALLET_ADDRESS,
+        'What the damn crap is this',
+      );
+
+      expect(result.content).toBe('What the **** **** is this');
     });
   });
 });

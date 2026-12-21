@@ -6,7 +6,11 @@ describe("JSON Request Body Limit (Issue #682)", () => {
   const originalEnv = process.env;
 
   beforeAll(() => {
-    process.env = { ...originalEnv, JSON_BODY_LIMIT: "1kb" };
+    process.env = {
+      ...originalEnv,
+      JSON_BODY_LIMIT: "1kb",
+      URLENCODED_BODY_LIMIT: "1kb",
+    };
   });
 
   afterAll(() => {
@@ -39,6 +43,31 @@ describe("JSON Request Body Limit (Issue #682)", () => {
       .send({ walletAddress: "invalid_address" });
 
     // Should not be 413 (it might fail validation with 400, but request body was accepted)
+    expect(response.status).not.toBe(413);
+  });
+
+  it("should reject oversized urlencoded request bodies in full mode with 413 (#1123)", async () => {
+    const app = createApp({ mode: "full" });
+
+    const largeFormBody = `walletAddress=${"x".repeat(2048)}`;
+    const response = await request(app)
+      .post("/api/auth/connect")
+      .set("Content-Type", "application/x-www-form-urlencoded")
+      .send(largeFormBody);
+
+    expect(response.status).toBe(413);
+    expect(response.body).toHaveProperty("error", "Payload too large");
+    expect(response.body).toHaveProperty("code", "PAYLOAD_TOO_LARGE");
+  });
+
+  it("should accept urlencoded request bodies within the limit in full mode (#1123)", async () => {
+    const app = createApp({ mode: "full" });
+
+    const response = await request(app)
+      .post("/api/auth/connect")
+      .set("Content-Type", "application/x-www-form-urlencoded")
+      .send("walletAddress=invalid_address");
+
     expect(response.status).not.toBe(413);
   });
 });
