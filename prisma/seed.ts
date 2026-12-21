@@ -1,5 +1,6 @@
 
 import { PrismaClient } from '@prisma/client';
+import { buildDemoUsers } from '../src/seed/demo-users';
 
 const prisma = new PrismaClient();
 
@@ -24,6 +25,24 @@ async function main() {
             },
         },
     });
+
+    // Demo ADMIN and ORACLE users for local RBAC testing (#1013). `update`
+    // sets the role too, so re-running the seed repairs a changed role.
+    for (const demo of buildDemoUsers()) {
+        if (demo.role === 'USER') continue;
+        await prisma.user.upsert({
+            where: { walletAddress: demo.walletAddress },
+            update: { role: demo.role },
+            create: {
+                walletAddress: demo.walletAddress,
+                publicKey: demo.publicKey,
+                nickname: demo.nickname,
+                role: demo.role,
+                virtualBalance: demo.virtualBalance,
+            },
+        });
+        console.log(`✅ ${demo.role} seeded: ${demo.walletAddress}`);
+    }
 
     console.log(`✅ User seeded: ${user.walletAddress}`);
     console.log(`stats: wins=${user.wins}, streak=${user.streak}, balance=${user.virtualBalance}`);
