@@ -14,6 +14,7 @@ import { roomNameSchema, roundIdSchema } from './schemas/chat.schema';
 import {
    setSocketConnectionsActive,
    websocketConnectionEventsTotal,
+   websocketConnectionRateLimitedTotal,
 } from './metrics/application.metrics';
 import type {
    TypedServer,
@@ -180,6 +181,42 @@ export class SocketRateLimiter {
 
 // 5 messages per 60 seconds per user — mirrors HTTP chatMessageRateLimiter
 export const chatRateLimiter = new SocketRateLimiter(5, 60_000);
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+   const n = raw ? Number.parseInt(raw, 10) : NaN;
+   return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/**
+ * Error message emitted during Socket.IO handshake when a client IP exceeds
+ * the per-IP connection rate limit (Issue #1144).
+ */
+export const CONNECTION_RATE_LIMITED = 'CONNECTION_RATE_LIMITED';
+
+export const SOCKET_CONNECT_RATE_LIMIT_MAX = parsePositiveInt(
+   process.env.SOCKET_CONNECT_RATE_LIMIT_MAX,
+   20,
+);
+export const SOCKET_CONNECT_RATE_LIMIT_WINDOW_MS = parsePositiveInt(
+   process.env.SOCKET_CONNECT_RATE_LIMIT_WINDOW_MS,
+   60_000,
+);
+
+// Sliding-window connection attempt limiter per handshake IP (Issue #1144)
+export const connectRateLimiter = new SocketRateLimiter(
+   SOCKET_CONNECT_RATE_LIMIT_MAX,
+   SOCKET_CONNECT_RATE_LIMIT_WINDOW_MS,
+   { keyPrefix: 'xelma:socket:connect-rl:' },
+);
+
+export function getSocketClientIp(socket: {
+   handshake?: { address?: string };
+}): string {
+   const address = socket.handshake?.address;
+   return typeof address === 'string' && address.trim().length > 0
+      ? address.trim()
+      : 'unknown';
+}
 
 // ---------------------------------------------------------------------------
 // Heartbeat / connection-lifecycle constants
@@ -418,6 +455,20 @@ export async function initializeSocket(
       PING_INTERVAL
    );
    activeTokenExpiryInterval.unref();
+
+   // Per-IP connection rate limiter (Issue #1144) — runs BEFORE JWT auth so
+   // unauthenticated connect floods are rejected before token/DB checks.
+   io.use(async (socket: AuthenticatedSocket, next) => {
+      const ip = getSocketClientIp(socket);
+      if (!(await connectRateLimiter.isAllowedAsync(ip))) {
+         websocketConnectionRateLimitedTotal.inc({ reason: 'connect_rate_limit' });
+         logger.warn(
+            `Socket connection rate limit exceeded for IP ${ip} (${socket.id})`,
+         );
+         return next(new Error(CONNECTION_RATE_LIMITED));
+      }
+      next();
+   });
 
    // JWT Authentication middleware
    io.use(async (socket: AuthenticatedSocket, next) => {
