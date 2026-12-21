@@ -181,7 +181,43 @@ export interface ProcessOutboxResult {
   reclaimed: number;
 }
 
+export interface ListOutboxOptions {
+  status?: OutboxEventStatus;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ListOutboxResult {
+  entries: Awaited<ReturnType<typeof prisma.outboxEvent.findMany>>;
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 class OutboxService {
+  /**
+   * List outbox events for admin inspection, newest first.
+   */
+  async list(options: ListOutboxOptions = {}): Promise<ListOutboxResult> {
+    const rawLimit = options.limit ?? 50;
+    const rawOffset = options.offset ?? 0;
+    const limit = Math.min(Math.max(Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 50, 1), 200);
+    const offset = Math.max(Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0, 0);
+    const where = options.status ? { status: options.status } : {};
+
+    const [entries, total] = await Promise.all([
+      prisma.outboxEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        skip: offset,
+      }),
+      prisma.outboxEvent.count({ where }),
+    ]);
+
+    return { entries, total, limit, offset };
+  }
+
   /**
    * Poll for PENDING outbox events and dispatch them.
    * Called by the scheduler; safe to call concurrently across instances

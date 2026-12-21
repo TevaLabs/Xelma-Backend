@@ -39,6 +39,7 @@ import adminMetricsRoutes from './routes/admin-metrics.routes';
 import errorsRoutes from './routes/errors.routes';
 import corsDiagnosticsRoutes from './routes/admin-cors-diagnostics.routes';
 import deadLetterRoutes from './routes/admin-dead-letter.routes';
+import adminOutboxRoutes from './routes/admin-outbox.routes';
 import betAuditRoutes from './routes/admin-bet-audit.routes';
 import runtimeFlagsRoutes from './routes/admin-runtime-flags.routes';
 import healthRoutes from './routes/health';
@@ -301,6 +302,7 @@ function mountApiRoutes(
     target.use('/admin/metrics', adminMetricsRoutes);
     target.use('/admin/cors-diagnostics', corsDiagnosticsRoutes);
     target.use('/admin/dead-letter', deadLetterRoutes);
+    target.use('/admin/outbox', adminOutboxRoutes);
     target.use('/admin/bet-audit', betAuditRoutes);
     target.use('/admin/runtime-flags', runtimeFlagsRoutes);
   } else if (features.corsDiagnostics) {
