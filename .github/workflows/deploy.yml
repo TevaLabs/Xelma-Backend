@@ -93,6 +93,7 @@ jobs:
       - name: Run smoke tests (staging)
         env:
           SMOKE_BASE_URL: ${{ vars.STAGING_URL }}
+          SMOKE_VERSIONED: "true"
           SMOKE_TIMEOUT_MS: "15000"
           SMOKE_RETRIES: "5"
           SMOKE_RETRY_DELAY: "5000"
@@ -169,6 +170,7 @@ jobs:
       - name: Run smoke tests (production)
         env:
           SMOKE_BASE_URL: ${{ vars.PRODUCTION_URL }}
+          SMOKE_VERSIONED: "true"
           SMOKE_TIMEOUT_MS: "15000"
           SMOKE_RETRIES: "5"
           SMOKE_RETRY_DELAY: "5000"
