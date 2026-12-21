@@ -102,6 +102,97 @@ npm test               # run the test suite
 npm run build          # compile to dist/
 ```
 
+## Running a single test file
+
+Jest discovers `*.spec.ts` files under `src/` (nearly all live in
+`src/tests/*.spec.ts`, plus [`src/__tests__/error.spec.ts`](src/__tests__/error.spec.ts);
+[`src/tests/hackathon.test.ts`](src/tests/hackathon.test.ts) is a standalone
+`node:test` script run with `npm run test:hackathon`, not Jest).
+
+Run a single file directly with `npx jest`:
+
+```bash
+npx jest src/tests/education-tip.service.spec.ts
+# or filter by substring
+npx jest --testPathPattern="education-tip"
+```
+
+### Selecting the `unit` vs `integration` project
+
+[`jest.config.ts`](jest.config.ts) defines two named Jest projects under
+`projects`:
+
+- **`unit`** (`displayName: "unit"`) — matches `**/*.spec.ts` under
+  `src/`, excluding every filename in `integrationTestFiles` via
+  `testPathIgnorePatterns`. Selected by `npm run test:unit`
+  (`jest --selectProjects unit`).
+- **`integration`** (`displayName: "integration"`) — matches only the
+  filenames listed in `integrationTestFiles` in
+  [`jest.config.ts`](jest.config.ts). Selected by `npm run test:integration`
+  (`jest --selectProjects integration`).
+
+Because `--selectProjects` accepts multiple project names, placing a file path
+*after* `--selectProjects unit` (including `npm run test:unit -- src/tests/...`)
+makes Jest treat the file path as another project name and run the **entire**
+project. Put the file path **before** `--selectProjects`, or use
+`--testPathPattern`:
+
+```bash
+# Single unit test file
+npx jest src/tests/education-tip.service.spec.ts --selectProjects unit
+npx jest --selectProjects unit --testPathPattern="education-tip\.service\.spec\.ts"
+npm run test:unit -- --testPathPattern="education-tip\.service\.spec\.ts"
+
+# Single integration test file
+npx jest src/tests/auth-race.spec.ts --selectProjects integration
+npx jest --selectProjects integration --testPathPattern="auth-race\.spec\.ts"
+npm run test:integration -- --testPathPattern="auth-race\.spec\.ts"
+```
+
+Omit `--coverage` (used by `npm run test:unit:coverage` and
+`npm run test:coverage`) when running a single file, because
+[`jest.config.ts`](jest.config.ts) enforces repo-wide coverage thresholds.
+
+### Environment setup and `.env.test`
+
+Both Jest projects load [`jest.setup.js`](jest.setup.js) via `setupFiles`, so
+`npx jest` runs with the same environment initialization as the `npm` test
+scripts: it sets `NODE_ENV=test`, loads [`.env.test`](.env.test) (then `.env`
+without overriding existing shell or CI variables), and provides fallback
+`JWT_SECRET`, dummy `DATABASE_URL`, and `SOROBAN_*` fixture values when unset.
+
+- Review [`.env.test`](.env.test) before running DB-backed tests (there is no
+  separate `.env.test.example` file). Its default `DATABASE_URL`
+  (`postgresql://xelma:xelma@localhost:5432/xelma`) matches
+  [`docker-compose.yml`](docker-compose.yml); override `DATABASE_URL` in
+  [`.env.test`](.env.test) or your shell if your local Postgres credentials differ.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) sets `TEST_TYPE=unit`
+  in the `test-unit` job and `RUN_DB_TESTS=true` in `test-integration`, whereas
+  `package.json` runs Jest without those variables. Avoid setting
+  `TEST_TYPE=unit` locally for [`src/tests/retention.service.spec.ts`](src/tests/retention.service.spec.ts),
+  since [`src/lib/prisma.ts`](src/lib/prisma.ts) substitutes a partial mock
+  client when `TEST_TYPE=unit`.
+
+### Database requirement for integration tests
+
+Database-backed integration suites require a running PostgreSQL server with
+Prisma migrations applied (Redis-backed suites such as
+[`src/tests/bets-idempotency-concurrency.spec.ts`](src/tests/bets-idempotency-concurrency.spec.ts)
+and [`src/tests/redis-adapter.spec.ts`](src/tests/redis-adapter.spec.ts) also
+need `docker compose up -d redis` and `REDIS_URL=redis://localhost:6379`):
+
+```bash
+# 1. Start PostgreSQL (add `redis` if the test requires Redis)
+docker compose up -d postgres
+
+# 2. Generate the Prisma client and apply migrations to the test database
+#    (Prisma reads DATABASE_URL from .env or your shell, not .env.test)
+DATABASE_URL="postgresql://xelma:xelma@localhost:5432/xelma" npm run db:prepare
+
+# 3. Run the integration test file
+npx jest src/tests/auth-race.spec.ts --selectProjects integration
+```
+
 ## Database migrations
 
 Prisma is the single database ORM and migration tool. The schema lives in
