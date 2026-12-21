@@ -6,6 +6,12 @@ This document defines the real-time event contract, lifecycle events, and type s
 > [`src/types/socket-events.ts`](../types/socket-events.ts). Server emits and
 > client listeners share these types, giving you compile-time safety.
 > Frontend projects can import `TypedClientSocket` directly from that file.
+>
+> **Machine-readable catalog**: [`docs/socket-events.json`](../../docs/socket-events.json)
+> lists every server-to-client event, its payload type, and a short description
+> for code generation and tooling. `npm run check:socket-catalog` (also part of
+> `npm run docs:verify`) fails CI when the catalog drifts from
+> `ServerToClientEvents`.
 
 ---
 
@@ -283,7 +289,7 @@ Emitted **once** after `BetService` successfully records a stub bet or places an
 socket.on("bet:accepted", (payload: {
   roundId?: string;
   address: string;
-  amount: number;
+  amount: string;            // fixed-scale decimal string (8 decimals, e.g. "25.00000000")
   side?: "UP" | "DOWN";      // UP_DOWN only
   mode: "UP_DOWN" | "PRECISION";
   state: string;             // e.g. "stub" | "on-chain-success"

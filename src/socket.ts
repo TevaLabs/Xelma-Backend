@@ -10,6 +10,7 @@ import multiplayerSessionService from './services/multiplayer-session.service';
 import logger from './utils/logger';
 import { initializeSocketAdapter } from './utils/socket-adapter';
 import config from './config';
+import { roomNameSchema, roundIdSchema } from './schemas/chat.schema';
 import {
    setSocketConnectionsActive,
    websocketConnectionEventsTotal,
@@ -592,6 +593,11 @@ export async function initializeSocket(
             roundId = data.roundId;
          }
 
+         if (roundId && !roundIdSchema.safeParse(roundId).success) {
+            socket.emit('error', { message: 'Invalid round id' });
+            return;
+         }
+
          const room = roundId ? `round:${roundId}` : 'round';
          socket.join(room);
          logger.info(`Socket ${socket.id} joined room: ${room}`);
@@ -609,6 +615,11 @@ export async function initializeSocket(
             roundId = data;
          } else if (data && typeof data === 'object') {
             roundId = data.roundId;
+         }
+
+         if (roundId && !roundIdSchema.safeParse(roundId).success) {
+            socket.emit('error', { message: 'Invalid round id' });
+            return;
          }
 
          const room = roundId ? `round:${roundId}` : 'round';
@@ -773,6 +784,11 @@ export async function initializeSocket(
             typeof room === 'string' && room.trim().length > 0
                ? room.trim()
                : `user:${socket.userId}`;
+
+         if (!roomNameSchema.safeParse(targetRoom).success) {
+            socket.emit('error', { message: 'Invalid room name' });
+            return;
+         }
 
          if (!isAuthorizedPrivateRoomJoin(socket, targetRoom)) {
             const errPayload: GenericErrorPayload = {

@@ -29,6 +29,8 @@
  * - `OUTBOX_MAX_ATTEMPTS`          – before escalating to DLQ (default 3).
  * - `OUTBOX_RETRY_BACKOFF_SECONDS` – minimum delay after a failed or expired attempt (default 10).
  * - `OUTBOX_RETENTION_DAYS`        – days to keep PROCESSED rows (default 7).
+ * - `OUTBOX_FAILED_RETENTION_DAYS` – days to keep FAILED rows after DLQ escalation (default 30).
+ *   The `FailedDispatch` DLQ row is separate and expires on `DLQ_RESOLVED_RETENTION_DAYS`.
  * - `OUTBOX_PROCESSING_LEASE_SECONDS` – reclaim PROCESSING rows older than this
  *   lease as stuck (crashed mid-dispatch) and move them back to PENDING, or to
  *   FAILED+DLQ when attempts are exhausted (default 60).
@@ -63,6 +65,12 @@ export function getOutboxRetentionDays(): number {
   const raw = process.env.OUTBOX_RETENTION_DAYS;
   const n = raw ? parseInt(raw, 10) : NaN;
   return Number.isFinite(n) && n > 0 ? n : 7;
+}
+
+export function getOutboxFailedRetentionDays(): number {
+  const raw = process.env.OUTBOX_FAILED_RETENTION_DAYS;
+  const n = raw ? parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 30;
 }
 
 export function getOutboxProcessingLeaseSeconds(): number {
@@ -394,25 +402,43 @@ class OutboxService {
   }
 
   /**
-   * Delete PROCESSED rows older than `retentionDays` to keep the table lean.
+   * Delete expired rows to keep the table lean:
+   * - PROCESSED rows whose `processedAt` is older than `retentionDays`.
+   * - FAILED rows whose `updatedAt` (when the row was last marked FAILED) is
+   *   older than `failedRetentionDays`. The escalated DLQ row in
+   *   `FailedDispatch` is untouched and expires on its own DLQ cleanup TTL.
    * Called by the scheduler alongside other retention jobs.
    */
-  async cleanupProcessed(retentionDays: number = getOutboxRetentionDays()): Promise<number> {
+  async cleanupProcessed(
+    retentionDays: number = getOutboxRetentionDays(),
+    failedRetentionDays: number = getOutboxFailedRetentionDays(),
+  ): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - retentionDays);
+    const failedCutoff = new Date();
+    failedCutoff.setDate(failedCutoff.getDate() - failedRetentionDays);
 
-    const result = await prisma.outboxEvent.deleteMany({
+    const processed = await prisma.outboxEvent.deleteMany({
       where: {
         status: OutboxEventStatus.PROCESSED,
         processedAt: { lt: cutoff },
       },
     });
+    const failed = await prisma.outboxEvent.deleteMany({
+      where: {
+        status: OutboxEventStatus.FAILED,
+        updatedAt: { lt: failedCutoff },
+      },
+    });
 
-    if (result.count > 0) {
-      logger.info(`Outbox cleanup: deleted ${result.count} processed event(s) older than ${retentionDays} day(s)`);
+    if (processed.count > 0) {
+      logger.info(`Outbox cleanup: deleted ${processed.count} processed event(s) older than ${retentionDays} day(s)`);
+    }
+    if (failed.count > 0) {
+      logger.info(`Outbox cleanup: deleted ${failed.count} failed event(s) older than ${failedRetentionDays} day(s)`);
     }
 
-    return result.count;
+    return processed.count + failed.count;
   }
 }
 

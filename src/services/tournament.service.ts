@@ -7,7 +7,7 @@ import {
   TournamentInvalidStateError,
 } from "../utils/errors";
 import { buildOffsetPage } from "../utils/pagination.util";
-import type { TournamentListQuery } from "../schemas/tournament.schema";
+import { tournamentMoneySchema, type TournamentListQuery } from "../schemas/tournament.schema";
 import {
   serializeMoney,
   toDecimal,
@@ -711,14 +711,27 @@ export class TournamentService {
       throw new ValidationError("endTime must be after startTime");
     }
 
+    const entryFee = tournamentMoneySchema.safeParse(input.entryFee);
+    if (!entryFee.success) {
+      throw new ValidationError(
+        "entryFee must be a non-negative decimal string with up to 8 decimal places",
+      );
+    }
+    const prizePool = tournamentMoneySchema.safeParse(input.prizePool);
+    if (!prizePool.success) {
+      throw new ValidationError(
+        "prizePool must be a non-negative decimal string with up to 8 decimal places",
+      );
+    }
+
     const tournament = await prisma.tournament.create({
       data: {
         name: input.name,
         description: input.description,
         mode: input.mode as GameMode,
         status: "UPCOMING",
-        entryFee: toDecimal(input.entryFee),
-        prizePool: toDecimal(input.prizePool),
+        entryFee: toDecimal(entryFee.data),
+        prizePool: toDecimal(prizePool.data),
         maxParticipants: input.maxParticipants,
         startTime: input.startTime,
         endTime: input.endTime,

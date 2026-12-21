@@ -4,6 +4,7 @@ import notificationService from './notification.service';
 import retentionService from './retention.service';
 import priceOracle from './oracle';
 import logger from '../utils/logger';
+import { toDecimalString } from '../utils/decimal.util';
 import {
    isLockLostError,
    withDistributedLock,
@@ -480,7 +481,7 @@ betAccepted: async (payload) => {
              websocketService.emitBetAccepted({
                roundId: payload.roundId ?? undefined,
                address: '', // Will be filled from user lookup if needed
-               amount: payload.amount.toString(),
+               amount: toDecimalString(payload.amount) ?? String(payload.amount),
                side: payload.side,
                mode: payload.mode,
                state: payload.state,
@@ -549,7 +550,7 @@ betAccepted: async (payload) => {
    }
 
    /**
-    * Delete old PROCESSED outbox rows.
+    * Delete old PROCESSED and FAILED outbox rows.
     * @visibleForTesting
     */
    async cleanupOutbox(): Promise<void> {
@@ -565,7 +566,7 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
           lock.assertHeld();
           const count = await outboxService.cleanupProcessed();
           if (count > 0) {
-             logger.info(`Outbox cleanup: removed ${count} processed event(s)`);
+             logger.info(`Outbox cleanup: removed ${count} overdue event(s)`);
           }
        } catch (error) {
           if (isLockLostError(error)) {

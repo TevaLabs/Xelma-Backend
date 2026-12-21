@@ -10,6 +10,7 @@ import { batchLeaderboardRateLimiter } from "../middleware/rateLimiter.middlewar
 import { validate } from "../middleware/validate.middleware";
 import { batchLeaderboardQuerySchema } from "../schemas/predictions.schema";
 import { AppError } from "../utils/errors";
+import { sendSuccess } from "../utils/response";
 import { asyncHandler } from "../middleware/errorHandler.middleware";
 import {
   getBatchUserPositions,
@@ -101,13 +102,13 @@ router.get(
     try {
       if (cursor) {
         // Cursor mode
-        const result = await getLeaderboardCursor(limit, cursor, userId);
-        return res.json(result);
+        const { pagination, ...data } = await getLeaderboardCursor(limit, cursor, userId);
+        return sendSuccess(res, data, { pagination });
       }
 
-      // Offset mode (existing behaviour)
-      const result = await getLeaderboard(limit, offset, userId);
-      return res.json(result);
+      // Offset mode
+      const { pagination, ...data } = await getLeaderboard(limit, offset, userId);
+      return sendSuccess(res, data, { pagination });
     } catch (error) {
       if (error instanceof AppError) {
         throw error;
