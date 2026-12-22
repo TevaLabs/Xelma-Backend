@@ -25,7 +25,7 @@ import app from '../app';
 describe('Hackathon HTTP Endpoints (Integration)', () => {
   // Valid Stellar-format (G + 55 chars) used as authenticated betting wallet
   // for the hackathon bet smoke tests below.
-  const hackerWallet = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const hackerWallet = 'GBLZ7OF6JXXKYSY2DM3ROTI5L2HXPZCRZE6BJ47475XTYA7U5WSTPEZZ';
   const hackerToken = generateToken('hackathon-http-user', hackerWallet, UserRole.USER);
 
   beforeAll(async () => {

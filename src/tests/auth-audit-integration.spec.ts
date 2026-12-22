@@ -14,6 +14,20 @@ jest.mock('../utils/logger', () => ({
 // Mock signature verification to control test outcomes
 jest.mock('../services/stellar.service', () => ({
   verifySignature: jest.fn(),
+  isValidStellarAddress: () => true,
+}));
+
+jest.mock('../middleware/rateLimiter.middleware', () => ({
+  challengeRateLimiter: (_req: any, _res: any, next: any) => next(),
+  connectRateLimiter: (_req: any, _res: any, next: any) => next(),
+  authRateLimiter: (_req: any, _res: any, next: any) => next(),
+  chatMessageRateLimiter: (_req: any, _res: any, next: any) => next(),
+  predictionRateLimiter: (_req: any, _res: any, next: any) => next(),
+  adminRoundRateLimiter: (_req: any, _res: any, next: any) => next(),
+  oracleResolveRateLimiter: (_req: any, _res: any, next: any) => next(),
+  betRateLimiter: (_req: any, _res: any, next: any) => next(),
+  batchPredictionRateLimiter: (_req: any, _res: any, next: any) => next(),
+  batchLeaderboardRateLimiter: (_req: any, _res: any, next: any) => next(),
 }));
 
 describe('Auth Routes - Audit Integration', () => {
@@ -29,10 +43,10 @@ describe('Auth Routes - Audit Integration', () => {
     
     // Clean up test data
     await prisma.authChallenge.deleteMany({
-      where: { walletAddress: { startsWith: 'GTEST' } },
+      where: { walletAddress: { in: ['GC3F2E2MQ2LI5JQ7MGKQ7BR4PYHMYFBVRSRSK2OINUPMFFSFBSKFIGFQ', 'GCFAI7FVVJXXQVLDVQZPFXP3JOEUHVOKVUR4PB42IF5AZX7LMYTD7VCW', 'GBIYQNTJLVCO464KFDQPWGMKAHZN7W6BVDWJHETOZAZGHAPSUKY5BCBW', 'GB44YRC2ALHZO32UDNI3GOHS3GEXFLJ5CEEPYHQC64B734ABA57EBBNG', 'GA2U3BDX6OTJKHQIME6QK4MU3MY67CGDGJXEDQGCXIZO3AOA7LDKZ7RT', 'GBKRGR6QEPWTI3A457CAZGMQVZGOCRATSQNJVIOX25G6C2ROMBKWW6NE', 'GCI7TJMFZNEBAWNLYHVA3OIGRK3Y6XRGS4YW33RQ53ITPMENRUQQPERB', 'GDLUDUXG3ZSAZJQJQXT6MN4RGSZY4GNSQY2YAOTDPZ4C46H6NUMDGY25', 'GCM6P3LR23I3GZWP5DINLO6FWGLMXRYUPBJB2ZGHTLZI7UMUUNKEJU3K', 'GAL5TVJFFNQNLERRR36WPCT3OI3ZWPS7LK4MLXVVVR3KCOMRGGOJ6FYZ', 'GBDRNVATYDDCYFMSRO2FMBRZFR57OAFL3SBCRCDIHDEWVPTTZWV2ZVT4', 'GCW6L4MN3PB7TLMDFCS6TSHBACVNJQMP625ASDBS4KOTJFIEAOHPRXJF', 'GBCBOX7WNBP7F4WCGZWODOQZVM4HVPAYPMJYLYCUCUBMMKQ6LOHT3TLL', 'GAM4VOIN4PHGH4RTBZ2HL7D6CS5HDB3SAKL6CAGFRVOCONHVAGQIP22F'] } },
     });
     await prisma.user.deleteMany({
-      where: { walletAddress: { startsWith: 'GTEST' } },
+      where: { walletAddress: { in: ['GC3F2E2MQ2LI5JQ7MGKQ7BR4PYHMYFBVRSRSK2OINUPMFFSFBSKFIGFQ', 'GCFAI7FVVJXXQVLDVQZPFXP3JOEUHVOKVUR4PB42IF5AZX7LMYTD7VCW', 'GBIYQNTJLVCO464KFDQPWGMKAHZN7W6BVDWJHETOZAZGHAPSUKY5BCBW', 'GB44YRC2ALHZO32UDNI3GOHS3GEXFLJ5CEEPYHQC64B734ABA57EBBNG', 'GA2U3BDX6OTJKHQIME6QK4MU3MY67CGDGJXEDQGCXIZO3AOA7LDKZ7RT', 'GBKRGR6QEPWTI3A457CAZGMQVZGOCRATSQNJVIOX25G6C2ROMBKWW6NE', 'GCI7TJMFZNEBAWNLYHVA3OIGRK3Y6XRGS4YW33RQ53ITPMENRUQQPERB', 'GDLUDUXG3ZSAZJQJQXT6MN4RGSZY4GNSQY2YAOTDPZ4C46H6NUMDGY25', 'GCM6P3LR23I3GZWP5DINLO6FWGLMXRYUPBJB2ZGHTLZI7UMUUNKEJU3K', 'GAL5TVJFFNQNLERRR36WPCT3OI3ZWPS7LK4MLXVVVR3KCOMRGGOJ6FYZ', 'GBDRNVATYDDCYFMSRO2FMBRZFR57OAFL3SBCRCDIHDEWVPTTZWV2ZVT4', 'GCW6L4MN3PB7TLMDFCS6TSHBACVNJQMP625ASDBS4KOTJFIEAOHPRXJF', 'GBCBOX7WNBP7F4WCGZWODOQZVM4HVPAYPMJYLYCUCUBMMKQ6LOHT3TLL', 'GAM4VOIN4PHGH4RTBZ2HL7D6CS5HDB3SAKL6CAGFRVOCONHVAGQIP22F'] } },
     });
   });
 
@@ -42,7 +56,7 @@ describe('Auth Routes - Audit Integration', () => {
 
   describe('POST /api/auth/challenge', () => {
     it('should emit challenge issued audit event on success', async () => {
-      const walletAddress = 'GTEST123CHALLENGE';
+      const walletAddress = 'GC3F2E2MQ2LI5JQ7MGKQ7BR4PYHMYFBVRSRSK2OINUPMFFSFBSKFIGFQ';
       
       const response = await request(app)
         .post('/api/auth/challenge')
@@ -77,7 +91,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit challenge invalidated events when replacing existing challenges', async () => {
-      const walletAddress = 'GTEST123REPLACE';
+      const walletAddress = 'GAL5TVJFFNQNLERRR36WPCT3OI3ZWPS7LK4MLXVVVR3KCOMRGGOJ6FYZ';
       
       // Create first challenge
       await request(app)
@@ -112,7 +126,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should include request metadata in audit events', async () => {
-      const walletAddress = 'GTEST123METADATA';
+      const walletAddress = 'GCI7TJMFZNEBAWNLYHVA3OIGRK3Y6XRGS4YW33RQ53ITPMENRUQQPERB';
       
       await request(app)
         .post('/api/auth/challenge')
@@ -137,7 +151,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit complete audit trail for successful authentication', async () => {
-      const walletAddress = 'GTEST123SUCCESS';
+      const walletAddress = 'GBCBOX7WNBP7F4WCGZWODOQZVM4HVPAYPMJYLYCUCUBMMKQ6LOHT3TLL';
       
       // Step 1: Create challenge
       const challengeResponse = await request(app)
@@ -201,7 +215,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit user login event for existing user', async () => {
-      const walletAddress = 'GTEST123EXISTING';
+      const walletAddress = 'GB44YRC2ALHZO32UDNI3GOHS3GEXFLJ5CEEPYHQC64B734ABA57EBBNG';
       
       // Create user first
       await prisma.user.create({
@@ -248,7 +262,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit cleanup events for old challenges', async () => {
-      const walletAddress = 'GTEST123CLEANUP';
+      const walletAddress = 'GCFAI7FVVJXXQVLDVQZPFXP3JOEUHVOKVUR4PB42IF5AZX7LMYTD7VCW';
       
       // Create old used challenge
       const oldChallenge = await prisma.authChallenge.create({
@@ -299,7 +313,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit challenge failed event for invalid signature', async () => {
-      const walletAddress = 'GTEST123INVALID';
+      const walletAddress = 'GBKRGR6QEPWTI3A457CAZGMQVZGOCRATSQNJVIOX25G6C2ROMBKWW6NE';
       
       // Create challenge
       const challengeResponse = await request(app)
@@ -335,7 +349,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit challenge failed event for non-existent challenge', async () => {
-      const walletAddress = 'GTEST123NOTFOUND';
+      const walletAddress = 'GDLUDUXG3ZSAZJQJQXT6MN4RGSZY4GNSQY2YAOTDPZ4C46H6NUMDGY25';
       
       await request(app)
         .post('/api/auth/connect')
@@ -360,7 +374,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit challenge reused event for already used challenge', async () => {
-      const walletAddress = 'GTEST123REUSED';
+      const walletAddress = 'GBDRNVATYDDCYFMSRO2FMBRZFR57OAFL3SBCRCDIHDEWVPTTZWV2ZVT4';
       
       // Create and use challenge
       const challengeResponse = await request(app)
@@ -411,7 +425,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit challenge expired event for expired challenge', async () => {
-      const walletAddress = 'GTEST123EXPIRED';
+      const walletAddress = 'GA2U3BDX6OTJKHQIME6QK4MU3MY67CGDGJXEDQGCXIZO3AOA7LDKZ7RT';
       
       // Create expired challenge
       const expiredChallenge = await prisma.authChallenge.create({
@@ -450,8 +464,8 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should emit wallet mismatch event', async () => {
-      const walletAddress1 = 'GTEST123WALLET1';
-      const walletAddress2 = 'GTEST123WALLET2';
+      const walletAddress1 = 'GAM4VOIN4PHGH4RTBZ2HL7D6CS5HDB3SAKL6CAGFRVOCONHVAGQIP22F1';
+      const walletAddress2 = 'GAM4VOIN4PHGH4RTBZ2HL7D6CS5HDB3SAKL6CAGFRVOCONHVAGQIP22F2';
       
       // Create challenge for wallet1
       const challengeResponse = await request(app)
@@ -489,7 +503,7 @@ describe('Auth Routes - Audit Integration', () => {
 
   describe('Audit Event Structure Validation', () => {
     it('should include correlation identifiers in all events', async () => {
-      const walletAddress = 'GTEST123CORRELATION';
+      const walletAddress = 'GBIYQNTJLVCO464KFDQPWGMKAHZN7W6BVDWJHETOZAZGHAPSUKY5BCBW';
       
       await request(app)
         .post('/api/auth/challenge')
@@ -506,7 +520,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should not include sensitive data in audit logs', async () => {
-      const walletAddress = 'GTEST123SECURITY';
+      const walletAddress = 'GCW6L4MN3PB7TLMDFCS6TSHBACVNJQMP625ASDBS4KOTJFIEAOHPRXJF';
       
       const challengeResponse = await request(app)
         .post('/api/auth/challenge')
@@ -549,7 +563,7 @@ describe('Auth Routes - Audit Integration', () => {
     });
 
     it('should have queryable structure for observability tools', async () => {
-      const walletAddress = 'GTEST123QUERYABLE';
+      const walletAddress = 'GCM6P3LR23I3GZWP5DINLO6FWGLMXRYUPBJB2ZGHTLZI7UMUUNKEJU3K';
       
       await request(app)
         .post('/api/auth/challenge')
