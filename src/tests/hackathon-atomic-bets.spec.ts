@@ -19,6 +19,36 @@ describe('Hackathon Atomic Bets', () => {
   beforeAll(async () => {
     await prisma.mockBet.deleteMany({ where: { address: TEST_ADDRESS } });
     await prisma.mockLeaderboard.deleteMany({ where: { address: TEST_ADDRESS } });
+    const closesAt = (minutes: number) =>
+      new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    await prisma.mockRound.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        asset: 'BTC',
+        mode: 'updown',
+        status: 'live',
+        startPrice: 67420,
+        poolUp: 2800,
+        poolDown: 1400,
+        closesAt: closesAt(3),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        asset: 'ETH',
+        mode: 'precision',
+        status: 'live',
+        startPrice: 3241,
+        totalPool: 1800,
+        predictionCount: 22,
+        closesAt: closesAt(12),
+      },
+    });
   });
 
   beforeEach(async () => {
