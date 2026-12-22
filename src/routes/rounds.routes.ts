@@ -29,6 +29,8 @@ import { NotFoundError } from "../utils/errors";
 import { getRepositories } from "../repositories";
 import config from "../config";
 import { executeBet, BetKind } from "./bet-execution";
+import { validateParams } from '../middleware/validateParams.middleware';
+import { uuidParamSchema } from '../schemas/uuid-param.schema';
 
 const router = Router();
 
@@ -243,7 +245,7 @@ router.post(
  *       404:
  *         description: Round not found
  */
-router.get("/:id", async (req: Request, res: Response, next: NextFunction) => {
+router.get("/:id", validateParams(uuidParamSchema), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
 
