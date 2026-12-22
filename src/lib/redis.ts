@@ -1,6 +1,7 @@
 import { createClient, type RedisClientType } from "redis";
 import { withTimeout } from "../utils/timeout-wrapper";
 import logger from "../utils/logger";
+import { parseIntEnv } from "../utils/env.util";
 import type { Options, Store, IncrementResponse } from "express-rate-limit";
 
 type CacheMetrics = {
@@ -74,10 +75,10 @@ async function ensureClient(respectCacheFlag = true): Promise<RedisClientType | 
     return null;
   }
 
-  const cooldownMs = parseInt(
-    process.env.REDIS_FAIL_COOLDOWN_MS || "10000",
-    10,
-  );
+  const cooldownMs = parseIntEnv("REDIS_FAIL_COOLDOWN_MS", 10_000, {
+    min: 0,
+    max: 86_400_000,
+  });
   if (lastRedisFailureAtMs > 0 && Date.now() - lastRedisFailureAtMs < cooldownMs) {
     metrics.enabled = false;
     metrics.bypasses += 1;
@@ -94,7 +95,10 @@ async function ensureClient(respectCacheFlag = true): Promise<RedisClientType | 
       const nextClient = createClient({
         url: redisUrl,
         socket: {
-          connectTimeout: parseInt(process.env.REDIS_CONNECT_TIMEOUT_MS || "2000", 10),
+          connectTimeout: parseIntEnv("REDIS_CONNECT_TIMEOUT_MS", 2_000, {
+            min: 0,
+            max: 600_000,
+          }),
           reconnectStrategy: () => {
             // If Redis is down, fail fast and switch to bypass mode.
             return new Error("Redis unavailable");

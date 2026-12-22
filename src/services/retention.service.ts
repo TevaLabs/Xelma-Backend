@@ -1,6 +1,22 @@
 import { prisma } from "../lib/prisma";
 import logger from "../utils/logger";
 import { cleanupExpiredIdempotencyKeys } from "../utils/idempotency.util";
+import { parseIntEnv } from "../utils/env.util";
+
+/** Longest TTL we accept (100 years) — guards against overflow-style typos. */
+const MAX_TTL_DAYS = 36_500;
+const MAX_BATCH_SIZE = 1_000_000;
+
+function parseTtlDays(name: string, defaultValue: number): number {
+  return parseIntEnv(name, defaultValue, { min: 1, max: MAX_TTL_DAYS });
+}
+
+function parseBatchSize(): number {
+  return parseIntEnv("RETENTION_BATCH_SIZE", 1000, {
+    min: 1,
+    max: MAX_BATCH_SIZE,
+  });
+}
 
 interface RetentionPolicy {
   enabled: boolean;
@@ -27,29 +43,27 @@ class RetentionService {
 
   constructor() {
     // Load configuration from environment variables with defaults
+    const batchSize = parseBatchSize();
     this.config = {
       authChallenges: {
         enabled: process.env.RETENTION_AUTH_CHALLENGES_ENABLED !== "false",
-        ttlDays: parseInt(process.env.RETENTION_AUTH_CHALLENGES_TTL_DAYS || "7", 10),
-        batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
+        ttlDays: parseTtlDays("RETENTION_AUTH_CHALLENGES_TTL_DAYS", 7),
+        batchSize,
       },
       chatMessages: {
         enabled: process.env.RETENTION_CHAT_MESSAGES_ENABLED !== "false",
-        ttlDays: parseInt(process.env.RETENTION_CHAT_MESSAGES_TTL_DAYS || "90", 10),
-        batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
+        ttlDays: parseTtlDays("RETENTION_CHAT_MESSAGES_TTL_DAYS", 90),
+        batchSize,
       },
       auditLogs: {
         enabled: process.env.RETENTION_AUDIT_LOGS_ENABLED !== "false",
-        ttlDays: parseInt(process.env.RETENTION_AUDIT_LOGS_TTL_DAYS || "90", 10),
-        batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
+        ttlDays: parseTtlDays("RETENTION_AUDIT_LOGS_TTL_DAYS", 90),
+        batchSize,
       },
       multiplayerSessions: {
         enabled: process.env.RETENTION_MULTIPLAYER_SESSIONS_ENABLED !== "false",
-        ttlDays: parseInt(
-          process.env.RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS || "30",
-          10,
-        ),
-        batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
+        ttlDays: parseTtlDays("RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS", 30),
+        batchSize,
       },
     };
   }

@@ -52,14 +52,11 @@ describe("RetentionService", () => {
         RETENTION_AUDIT_LOGS_TTL_DAYS: "0",
       };
 
-      // Need to reload service with new env
+      // Invalid numeric config now fails fast when the module loads.
       jest.resetModules();
-      const { default: testRetentionService } = await import("../services/retention.service");
-
-      const validation = testRetentionService.validateConfig();
-
-      expect(validation.valid).toBe(false);
-      expect(validation.errors).toContain("Audit logs TTL must be at least 1 day");
+      await expect(import("../services/retention.service")).rejects.toThrow(
+        /RETENTION_AUDIT_LOGS_TTL_DAYS/,
+      );
 
       process.env = originalEnv;
     });

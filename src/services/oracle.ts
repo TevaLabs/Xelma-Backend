@@ -28,6 +28,7 @@ class PriceOracle {
   private readonly MAX_RETRIES = config.oracle.maxRetries;
   private readonly providerChain: ProviderEntry[];
   private pollingInterval: ReturnType<typeof setInterval> | null = null;
+  private fetchInFlight: Promise<void> | null = null;
   private _running = false;
   private lastUpdatedAt: Date | null = null;
   private activeSource: string | null = null;
@@ -57,11 +58,38 @@ class PriceOracle {
     }
     this._running = true;
     this.publishHealthMetrics();
-    this.fetchPrice();
+    this.pollOnce();
     this.pollingInterval = setInterval(() => {
-      this.fetchPrice();
+      this.pollOnce();
     }, this.POLLING_INTERVAL);
     logger.info('Price Oracle polling started');
+  }
+
+  /**
+   * Run one polling tick unless a previous fetch is still pending. A slow
+   * upstream must never stack requests, so an overlapping tick is skipped
+   * rather than queued.
+   */
+  private pollOnce(): void {
+    if (this.fetchInFlight) {
+      logger.debug(
+        'Price Oracle poll skipped: a price fetch is already in progress',
+        { pollingIntervalMs: this.POLLING_INTERVAL },
+      );
+      return;
+    }
+
+    this.fetchInFlight = this.fetchPrice()
+      .catch((error) => {
+        // fetchPrice handles per-provider failures itself; this guards the
+        // polling loop against anything unexpected so it keeps running.
+        logger.error('Price Oracle poll failed unexpectedly', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        this.fetchInFlight = null;
+      });
   }
 
   public stopPolling(): void {

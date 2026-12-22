@@ -23,6 +23,7 @@
 import { execSync } from 'child_process';
 import logger from '../utils/logger';
 import { resolveEnv, SOROBAN_ENV_ALIASES } from './env';
+import { EnvValidationError, parseIntEnv } from '../utils/env.util';
 export type RuntimeMode = 'hackathon' | 'full';
 export type SafetyProfile = 'production' | 'demo';
 
@@ -193,6 +194,48 @@ function checkRedisIfConfigured(env: NodeJS.ProcessEnv): string[] {
   }
 }
 
+interface IntegerEnvCheck {
+  name: string;
+  defaultValue: number;
+  min?: number;
+  max?: number;
+}
+
+/**
+ * Numeric settings parsed outside the main config object. They must be
+ * validated at startup too, otherwise a typo such as
+ * `RETENTION_BATCH_SIZE=abc` only surfaces as NaN deep inside a cron job.
+ */
+const INTEGER_ENV_CHECKS: readonly IntegerEnvCheck[] = [
+  { name: 'RETENTION_AUTH_CHALLENGES_TTL_DAYS', defaultValue: 7, min: 1, max: 36_500 },
+  { name: 'RETENTION_CHAT_MESSAGES_TTL_DAYS', defaultValue: 90, min: 1, max: 36_500 },
+  { name: 'RETENTION_AUDIT_LOGS_TTL_DAYS', defaultValue: 90, min: 1, max: 36_500 },
+  { name: 'RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS', defaultValue: 30, min: 1, max: 36_500 },
+  { name: 'RETENTION_BATCH_SIZE', defaultValue: 1000, min: 1, max: 1_000_000 },
+  { name: 'REDIS_FAIL_COOLDOWN_MS', defaultValue: 10_000, min: 0, max: 86_400_000 },
+  { name: 'REDIS_CONNECT_TIMEOUT_MS', defaultValue: 2_000, min: 0, max: 600_000 },
+];
+
+function checkIntegerEnvVars(env: NodeJS.ProcessEnv): string[] {
+  const errors: string[] = [];
+  for (const check of INTEGER_ENV_CHECKS) {
+    try {
+      parseIntEnv(check.name, check.defaultValue, {
+        min: check.min,
+        max: check.max,
+        env,
+      });
+    } catch (error) {
+      if (error instanceof EnvValidationError) {
+        errors.push(error.message);
+      } else {
+        throw error;
+      }
+    }
+  }
+  return errors;
+}
+
 function checkProductionSafetyProfile(
   env: NodeJS.ProcessEnv,
   safetyProfile: SafetyProfile,
@@ -276,6 +319,7 @@ export function runPreflightChecks(
     ...checkNodeVersion(),
     ...checkDatabaseUrl(env, mode),
     ...checkJwtSecretStrength(env, mode),
+    ...checkIntegerEnvVars(env),
     ...checkProductionSafetyProfile(env, safetyProfile),
     ...checkOnChainBetPrerequisites(env, mode, safetyProfile),
   ];
