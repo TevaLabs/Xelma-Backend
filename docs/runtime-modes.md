@@ -103,12 +103,38 @@ than 8 decimal places are rejected with a `400` field error on
 `predictedPrice`, so a request accepted by validation can always be stored
 without rounding.
 
-### Data retention (expired challenges and idempotency keys)
+### Data retention (expired challenges, chat, audit logs, multiplayer sessions)
 
 `SchedulerService` runs `retentionService.runAllPolicies()` daily at 03:00 under
 the `run-retention-policies` distributed lock. In memory mode the
 `MemoryHousekeepingService` sweep runs the same auth-challenge and idempotency
 cleanups.
+
+Every retention variable is optional and read once when the service is
+constructed. When unset, the defaults below apply. `RETENTION_BATCH_SIZE` is a
+shared knob used by every policy.
+
+#### Retention environment variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `RETENTION_AUTH_CHALLENGES_ENABLED` | Enable/disable deletion of expired auth challenges (`false` disables) | `true` |
+| `RETENTION_AUTH_CHALLENGES_TTL_DAYS` | Days an auth challenge is retained before deletion | `7` |
+| `RETENTION_CHAT_MESSAGES_ENABLED` | Enable/disable deletion of old chat messages (`false` disables) | `true` |
+| `RETENTION_CHAT_MESSAGES_TTL_DAYS` | Days a chat message is retained before deletion | `90` |
+| `RETENTION_AUDIT_LOGS_ENABLED` | Enable/disable deletion of old audit logs (`false` disables) | `true` |
+| `RETENTION_AUDIT_LOGS_TTL_DAYS` | Days an audit log is retained before deletion | `90` |
+| `RETENTION_MULTIPLAYER_SESSIONS_ENABLED` | Enable/disable deletion of stale multiplayer sessions (`false` disables) | `true` |
+| `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` | Days a disconnected multiplayer session is retained before deletion | `30` |
+| `RETENTION_BATCH_SIZE` | Maximum records handled per retention policy | `1000` |
+
+> **Data-loss warning:** retention deletes are **irreversible**. Setting a
+> shorter TTL (or disabling/enabling a policy) permanently removes rows that
+> cannot be restored from backup. Audit logs and chat history are the highest
+> risk — lowering their TTL may violate compliance or user expectations. Choose
+> TTLs deliberately and keep backups before shortening retention.
+
+#### What is deleted
 
 | Data | Expiry / TTL | Deleted when |
 |---|---|---|

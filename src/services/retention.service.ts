@@ -22,6 +22,27 @@ interface RetentionResult {
   executionTime: number;
 }
 
+/**
+ * Retention policy service.
+ *
+ * Configuration is read once, in the constructor, from environment variables.
+ * Every variable is optional; unset values fall back to the defaults below.
+ *
+ * Variables:
+ *  - RETENTION_AUTH_CHALLENGES_ENABLED   (default true)   enable/disable auth-challenge cleanup
+ *  - RETENTION_AUTH_CHALLENGES_TTL_DAYS   (default 7)      days an auth challenge is kept
+ *  - RETENTION_CHAT_MESSAGES_ENABLED      (default true)   enable/disable chat cleanup
+ *  - RETENTION_CHAT_MESSAGES_TTL_DAYS     (default 90)     days a chat message is kept
+ *  - RETENTION_AUDIT_LOGS_ENABLED         (default true)   enable/disable audit-log cleanup
+ *  - RETENTION_AUDIT_LOGS_TTL_DAYS        (default 90)     days an audit log is kept
+ *  - RETENTION_MULTIPLAYER_SESSIONS_ENABLED (default true) enable/disable multiplayer cleanup
+ *  - RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS (default 30)  days a disconnected session is kept
+ *  - RETENTION_BATCH_SIZE                 (default 1000)   shared batch size for all policies
+ *
+ * A disabled policy skips deletion entirely. A shorter TTL permanently deletes
+ * rows that cannot be restored — audit logs and chat history are the highest
+ * risk, so choose TTLs deliberately.
+ */
 class RetentionService {
   private config: RetentionConfig;
 
