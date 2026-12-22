@@ -4021,19 +4021,21 @@
             "in": "query",
             "name": "address",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^G[A-Z2-7]{55}$"
             },
-            "description": "Filter events by wallet address"
+            "description": "Filter events by Stellar wallet address. Must be a valid Stellar\naccount address (StrKey).\n"
           },
           {
             "in": "query",
             "name": "limit",
             "schema": {
               "type": "integer",
-              "default": 50,
-              "maximum": 100
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
             },
-            "description": "Maximum number of events to return"
+            "description": "Maximum number of events to return (1-100)"
           }
         ],
         "responses": {
@@ -4057,6 +4059,16 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
