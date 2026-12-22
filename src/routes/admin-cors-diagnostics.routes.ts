@@ -1,6 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { requireAdmin } from '../middleware/auth.middleware';
-import { getCorsOrigins, parseOriginList, CorsOriginConfig } from '../utils/cors';
+import {
+  getCorsOrigins,
+  isOriginAllowed,
+  parseOriginList,
+  CorsOriginConfig,
+} from '../utils/cors';
 
 const router = Router();
 
@@ -44,7 +49,11 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
       return { allowAll: true, origins: [] };
     }
     if (Array.isArray(resolved)) {
-      return { allowAll: false, origins: resolved };
+      // Wildcard entries are reported as configured, e.g. https://*.example.com.
+      return {
+        allowAll: false,
+        origins: resolved.map((entry) => (typeof entry === 'string' ? entry : entry.pattern)),
+      };
     }
     if (typeof resolved === 'string') {
       return { allowAll: false, origins: [resolved] };
@@ -53,8 +62,10 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
   };
 
   let resolved: { allowAll: boolean; origins: string[]; error?: string };
+  let config: CorsOriginConfig = false;
   try {
-    resolved = normalize(getCorsOrigins());
+    config = getCorsOrigins();
+    resolved = normalize(config);
   } catch (e) {
     resolved = { allowAll: false, origins: [], error: (e as Error).message };
   }
@@ -65,10 +76,10 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
   const testOrigin =
     typeof req.query.origin === 'string' ? req.query.origin : null;
 
-  const matches = (origins: string[], allowAll: boolean): boolean | null => {
+  // HTTP and Socket.IO share one resolved configuration and one matcher.
+  const matches = (): boolean | null => {
     if (testOrigin === null) return null;
-    if (allowAll) return true;
-    return origins.includes(testOrigin);
+    return isOriginAllowed(testOrigin, config);
   };
 
   res.json({
@@ -82,8 +93,8 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
     test: testOrigin
       ? {
           origin: testOrigin,
-          httpAllowed: matches(http.origins, http.allowAll),
-          socketAllowed: matches(socket.origins, socket.allowAll),
+          httpAllowed: matches(),
+          socketAllowed: matches(),
         }
       : null,
   });
