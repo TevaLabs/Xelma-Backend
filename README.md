@@ -991,13 +991,13 @@ npm run db:prepare
 npm run prisma:migrate
 
 # (Optional) Seed database with sample data
-npm run db:seed
+npx ts-node prisma/seed.ts
 ```
 
 The seed also creates demo `ADMIN` and `ORACLE` users for local role-based access testing, next to the regular demo user. To sign in as them you need the secret keys, so point the seed at wallets you control (the placeholders it uses otherwise cannot sign a login challenge). Re-running the seed re-applies the roles:
 
 ```bash
-SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
+SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npx ts-node prisma/seed.ts
 ```
 
 #### Migration story (one schema, one command)
@@ -1045,21 +1045,21 @@ Render hackathon profile), use `npm run start:hackathon` after building.
 ### Render Parity Local Profile
 
 To reproduce the runtime behavior of the Render deployment on your machine,
-use the `start:render-parity` script. This sets `NODE_ENV=production`
-before launching the built server so the same code paths Render hits
-fire locally â€” CORS is strict (`CLIENT_URL` must be set, no wildcard
-origin), error responses match production, and logging runs at
-production verbosity.
+build and launch the server with `NODE_ENV=production` using `npm start` so
+the same code paths Render hits fire locally — CORS is strict (`CLIENT_URL`
+must be set, no wildcard origin), error responses match production, and
+logging runs at production verbosity.
 
 ```bash
-# 1) Build first (start:render-parity expects dist/)
+# 1) Build first (npm start expects dist/)
 npm run build
 
 # 2) Run with production-shaped environment
+NODE_ENV=production \
 CLIENT_URL=http://localhost:5173 \
 JWT_SECRET="$(openssl rand -base64 32)" \
 DATABASE_URL="postgresql://postgres:postgres@localhost:5432/xelma_local" \
-npm run start:render-parity
+npm start
 ```
 
 Required env vars for parity (matches what Render's environment supplies):
@@ -1529,7 +1529,7 @@ socket.on("bet:accepted", (data) => {
 
 ## Testing
 
-Run the test suite with Jest:
+Run the test suite with Jest (to run a single test file, see [Running a single test file](CONTRIBUTING.md#running-a-single-test-file)):
 
 ```bash
 # Run all tests (unit + integration)
@@ -1541,7 +1541,7 @@ npm run test:unit
 # Run unit tests with coverage thresholds
 npm run test:unit:coverage
 
-# Run integration tests only (requires PostgreSQL â€” see DATABASE_URL in .env)
+# Run integration tests only (requires PostgreSQL — see DATABASE_URL in .env.test)
 npm run test:integration
 
 # Run all tests with coverage
@@ -1562,7 +1562,7 @@ npm run test:load
 
 ### Redis Socket.IO adapter integration test
 
-src/tests/redis-adapter.spec.ts proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is skipped automatically when REDIS_URL is not set, so it never blocks the default unit test run.
+src/tests/redis-adapter.spec.ts proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is in the `integration` project and is skipped automatically when REDIS_URL is not set, so it never blocks the default test run.
 
 ### Distributed idempotency lock tests (Issue #493)
 
@@ -1588,10 +1588,10 @@ REDIS_URL=redis://localhost:6379 npx jest --testPathPattern=redis-adapter
 
 Coverage thresholds are enforced in `jest.config.ts`. The current floors are:
 
-- Branches: 70%
-- Functions: 50%
-- Lines: 35%
-- Statements: 35%
+- Branches: 71%
+- Functions: 51%
+- Lines: 38%
+- Statements: 38%
 
 CI runs `npm run test:unit:coverage` (unit tests with coverage upload) and `npm run test:integration` (integration tests against PostgreSQL and Redis service containers) as separate parallel jobs.
 
@@ -2075,7 +2075,7 @@ cp .env.hackathon.example .env
 npm run db:prepare
 
 # 4. Seed initial mock rounds and user data to Postgres
-npx prisma db seed
+npx ts-node prisma/seed.ts
 
 # Optional: seed joinable demo tournaments for /api/tournaments
 npm run db:seed:tournaments
