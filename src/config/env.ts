@@ -106,3 +106,77 @@ export function formatResolvedSorobanConfigForLog(
     oracleSecret: redactSecret(Boolean(resolved.oracleSecret)),
   };
 }
+
+export const DEFAULT_JWT_EXPIRES = "24h";
+
+const DURATION_RE = /^(\d+)(ms|s|m|h|d)$/i;
+const INTEGER_SECONDS_RE = /^\d+$/;
+
+export interface JwtExpiresResolution {
+  /** Validated duration string (e.g. "15m", "1h", "7d") or positive seconds string. */
+  value: string;
+  /** Parsed duration in seconds. */
+  seconds: number;
+  /** Whether the default fallback was used. */
+  fromDefault: boolean;
+}
+
+/**
+ * Validate and parse `JWT_EXPIRES`.
+ * Accepts positive integer seconds or duration strings (`ms`, `s`, `m`, `h`, `d`).
+ * Rejects empty/blank, zero, negative, or malformed values.
+ */
+export function parseJwtExpires(raw: string): JwtExpiresResolution {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error("Invalid JWT_EXPIRES: value must not be empty");
+  }
+
+  if (INTEGER_SECONDS_RE.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+      throw new Error(`Invalid JWT_EXPIRES "${raw}": must be a positive integer`);
+    }
+    return { value: String(seconds), seconds, fromDefault: false };
+  }
+
+  const match = DURATION_RE.exec(trimmed);
+  if (!match) {
+    throw new Error(
+      `Invalid JWT_EXPIRES "${raw}": expected positive seconds or duration (ms, s, m, h, d)`,
+    );
+  }
+
+  const amount = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error(`Invalid JWT_EXPIRES "${raw}": duration must be greater than 0`);
+  }
+
+  const multiplier: Record<string, number> = {
+    ms: 0.001,
+    s: 1,
+    m: 60,
+    h: 3600,
+    d: 86400,
+  };
+  const seconds = amount * multiplier[unit];
+
+  return {
+    value: `${amount}${unit}`,
+    seconds,
+    fromDefault: false,
+  };
+}
+
+/** Resolve and validate `JWT_EXPIRES` from env, falling back to `DEFAULT_JWT_EXPIRES`. */
+export function resolveJwtExpires(
+  env: NodeJS.ProcessEnv = process.env,
+): JwtExpiresResolution {
+  const raw = env.JWT_EXPIRES;
+  if (raw === undefined) {
+    const fallback = parseJwtExpires(DEFAULT_JWT_EXPIRES);
+    return { ...fallback, fromDefault: true };
+  }
+  return parseJwtExpires(raw);
+}
