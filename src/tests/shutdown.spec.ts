@@ -1,8 +1,12 @@
-import { createApp, startServer, isApiOnlyMode } from '../index';
-import { createServer, Server as HttpServer } from 'http';
-import { closeWebSocket } from '../socket';
+import { createApp, startServer } from '../index';
+import { Server as HttpServer } from 'http';
+import { closeWebSocket, initializeSocket } from '../socket';
+import { createServer } from 'http';
 
-// Mock dependencies that would otherwise attempt real connections or polling
+// ---------------------------------------------------------------------------
+// Module-level mocks — prevent real network / DB / polling side-effects
+// ---------------------------------------------------------------------------
+
 jest.mock('../services/oracle', () => ({
    startPolling: jest.fn(),
    stopPolling: jest.fn(),
@@ -35,12 +39,25 @@ jest.mock('../utils/logger', () => ({
    warn: jest.fn(),
 }));
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Spin up a bare HTTP server on port 0 (OS-assigned) for socket tests. */
+function makeBareHttpServer(): HttpServer {
+   return createServer();
+}
+
+// ---------------------------------------------------------------------------
+// Suite 1 – Graceful shutdown (integration-level)
+// ---------------------------------------------------------------------------
+
 describe('Graceful Shutdown', () => {
    let originalEnv: NodeJS.ProcessEnv;
 
    beforeEach(() => {
       originalEnv = process.env;
-      process.env = { ...originalEnv, PORT: '0' }; // Use random port for tests
+      process.env = { ...originalEnv, PORT: '0' };
    });
 
    afterEach(() => {
@@ -48,21 +65,72 @@ describe('Graceful Shutdown', () => {
       jest.clearAllMocks();
    });
 
-   it('should start the server and clean up all resources cleanly', async () => {
+   it('starts the server and cleans up all resources cleanly', async () => {
       const app = createApp();
       const { httpServer, cleanup } = await startServer(app);
 
       expect(httpServer).toBeInstanceOf(HttpServer);
       expect(httpServer.listening).toBe(true);
 
-      // Perform cleanup
       await cleanup();
 
-      // Ensure the HTTP server is closed
       expect(httpServer.listening).toBe(false);
+   });
+});
 
-      // We should check that no open handles remain, but Jest handles that
-      // via --detectOpenHandles if needed. This test exiting cleanly 
-      // is the primary validation that our intervals are cleared.
+// ---------------------------------------------------------------------------
+// Suite 2 – Socket timer lifecycle (unit-level, fake timers)
+// ---------------------------------------------------------------------------
+
+describe('Socket timer cleanup', () => {
+   beforeEach(() => {
+      jest.useFakeTimers();
+   });
+
+   afterEach(async () => {
+      // Always close so module-level interval refs are nulled before the next test.
+      closeWebSocket();
+      jest.useRealTimers();
+      jest.clearAllMocks();
+   });
+
+   it('registers exactly 2 intervals after initializeSocket', async () => {
+      const httpServer = makeBareHttpServer();
+      await new Promise<void>(resolve => httpServer.listen(0, resolve));
+
+      await initializeSocket(httpServer);
+
+      // Both intervals (stale-connection + token-expiry) must be registered.
+      expect(jest.getTimerCount()).toBe(2);
+
+      await new Promise<void>(resolve => httpServer.close(() => resolve()));
+   });
+
+   it('leaves 0 timers after closeWebSocket', async () => {
+      const httpServer = makeBareHttpServer();
+      await new Promise<void>(resolve => httpServer.listen(0, resolve));
+
+      await initializeSocket(httpServer);
+      expect(jest.getTimerCount()).toBe(2);
+
+      closeWebSocket();
+
+      expect(jest.getTimerCount()).toBe(0);
+
+      await new Promise<void>(resolve => httpServer.close(() => resolve()));
+   });
+
+   it('re-initializing does not double-register timers (idempotent)', async () => {
+      const httpServer = makeBareHttpServer();
+      await new Promise<void>(resolve => httpServer.listen(0, resolve));
+
+      await initializeSocket(httpServer);
+      expect(jest.getTimerCount()).toBe(2);
+
+      // Second call must replace the existing intervals, not add to them.
+      await initializeSocket(httpServer);
+      expect(jest.getTimerCount()).toBe(2);
+
+      await new Promise<void>(resolve => httpServer.close(() => resolve()));
    });
 });

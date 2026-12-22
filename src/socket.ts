@@ -402,6 +402,17 @@ export async function initializeSocket(
 
    ioInstance = io;
 
+   // Guard: clear any intervals left over from a previous initialization so
+   // that calling initializeSocket twice (e.g. in tests) never leaks timers.
+   if (activeStaleInterval) {
+      clearInterval(activeStaleInterval);
+      activeStaleInterval = null;
+   }
+   if (activeTokenExpiryInterval) {
+      clearInterval(activeTokenExpiryInterval);
+      activeTokenExpiryInterval = null;
+   }
+
    // Periodic stale connection cleanup.
    // unref() ensures this timer does not keep the Node.js process alive.
    activeStaleInterval = setInterval(
