@@ -55,6 +55,31 @@ const MAX_RECENT_TIPS = 10;
 
 export class EducationTipService {
   /**
+   * Generate an educational tip from the most recently resolved round.
+   * Used when the caller does not ask for a specific round, so the tip still
+   * reflects a real outcome instead of being generic.
+   * @returns Educational tip for the last resolved round
+   */
+  async generateTipForLastResolvedRound(): Promise<EducationalTip> {
+    const lastRound = await prisma.round.findFirst({
+      where: { status: "RESOLVED", endPrice: { not: null } },
+      // Rounds resolved before `resolvedAt` was recorded have no timestamp. They
+      // must sort last, and `endTime` then keeps their order meaningful.
+      orderBy: [
+        { resolvedAt: { sort: "desc", nulls: "last" } },
+        { endTime: "desc" },
+      ],
+      select: { id: true },
+    });
+
+    if (!lastRound) {
+      throw new Error("No resolved round available");
+    }
+
+    return this.generateTip(lastRound.id);
+  }
+
+  /**
    * Generate an educational tip for a resolved round
    * @param roundId The ID of the round to generate a tip for
    * @returns Educational tip with message, category, and metadata
