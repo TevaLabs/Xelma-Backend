@@ -417,11 +417,24 @@ export const redisCacheHitRatio = new Gauge({
  *   is down and every replica is now skipping the job (fail-closed).
  * - `distributed_lock_acquisitions_total{outcome="unlocked"}` > 0 on a
  *   multi-replica deploy — REDIS_URL is missing and jobs are running unguarded.
+ * - `distributed_lock_failures_total{reason="held"}` climbing — ticks are being
+ *   skipped because another run holds the lock; check job duration/interval.
+ * - `distributed_lock_failures_total{reason="redis_unavailable"}` > 0 — Redis
+ *   is unreachable and scheduled work is being skipped (fail-closed).
+ * - `distributed_lock_failures_total{reason="error"}` climbing — Redis acquire
+ *   commands are failing; inspect Redis connectivity and errors.
  */
 export const distributedLockAcquisitionsTotal = new Counter({
    name: 'distributed_lock_acquisitions_total',
    help: 'Distributed lock acquisition attempts by lock name and outcome (acquired, denied, denied_local, unavailable, unlocked, error)',
    labelNames: ['lock', 'outcome'] as const,
+   registers: [metricsRegistry],
+});
+
+export const distributedLockFailuresTotal = new Counter({
+   name: 'distributed_lock_failures_total',
+   help: 'Failed distributed lock acquisitions by lock name and reason (held, redis_unavailable, error)',
+   labelNames: ['lock', 'reason'] as const,
    registers: [metricsRegistry],
 });
 

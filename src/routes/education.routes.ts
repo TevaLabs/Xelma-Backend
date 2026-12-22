@@ -246,10 +246,11 @@ router.get(
 );
 /**
  * GET /api/education/tip
- * Generate contextual educational tip for a resolved round
+ * Generate contextual educational tip for a resolved round. Without a roundId
+ * the tip uses the most recently resolved round.
  *
  * Query Parameters:
- *   - roundId (required): UUID of the resolved round
+ *   - roundId (optional): UUID of the resolved round (default: last resolved round)
  *
  * Response:
  *   {
@@ -265,8 +266,8 @@ router.get(
  *   }
  *
  * Error Responses:
- *   - 400: Missing or invalid roundId
- *   - 404: Round not found
+ *   - 400: Invalid roundId
+ *   - 404: Round not found, or no round has been resolved yet
  *   - 422: Round not resolved yet
  *   - 500: Internal server error
  */
@@ -274,24 +275,26 @@ router.get("/tip", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { roundId } = req.query;
 
-    // Validate roundId parameter
-    if (!roundId) {
-      return next(new ValidationError("roundId query parameter is required"));
-    }
+    // Validate roundId only when it is present. An empty value is a client
+    // mistake, so it is rejected rather than treated as "last resolved round".
+    if (roundId !== undefined) {
+      if (typeof roundId !== "string") {
+        return next(new ValidationError("roundId must be a string"));
+      }
 
-    if (typeof roundId !== "string") {
-      return next(new ValidationError("roundId must be a string"));
-    }
-
-    // UUID format validation (basic)
-    const uuidRegex =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(roundId)) {
-      return next(new ValidationError("roundId must be a valid UUID"));
+      // UUID format validation (basic)
+      const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRegex.test(roundId)) {
+        return next(new ValidationError("roundId must be a valid UUID"));
+      }
     }
 
     // Generate tip using service
-    const tip = await educationTipService.generateTip(roundId);
+    const tip =
+      roundId === undefined
+        ? await educationTipService.generateTipForLastResolvedRound()
+        : await educationTipService.generateTip(roundId);
 
     // Format response
     const response: EducationalTipResponse = {
@@ -309,8 +312,11 @@ router.get("/tip", async (req: Request, res: Response, next: NextFunction) => {
     return res.status(200).json(response);
   } catch (error: any) {
     // Map known service error messages to typed errors
-    if (error.message === "Round not found") {
-      return next(new NotFoundError("Round not found"));
+    if (
+      error.message === "Round not found" ||
+      error.message === "No resolved round available"
+    ) {
+      return next(new NotFoundError(error.message));
     }
 
     if (

@@ -3,6 +3,7 @@ import logger from './logger';
 import { getConnectedRedisClient } from '../lib/redis';
 import {
    distributedLockAcquisitionsTotal,
+   distributedLockFailuresTotal,
    distributedLockHeldSeconds,
    distributedLockLostTotal,
    distributedLockRenewalsTotal,
@@ -311,6 +312,10 @@ export class DistributedLock {
             lock: this.lockName,
             outcome: 'denied_local',
          });
+         distributedLockFailuresTotal.inc({
+            lock: this.lockName,
+            reason: 'held',
+         });
          logger.debug('Distributed lock denied: previous run still in progress', {
             lockName: this.lockName,
          });
@@ -367,6 +372,10 @@ export class DistributedLock {
                   lock: this.lockName,
                   outcome: 'error',
                });
+               distributedLockFailuresTotal.inc({
+                  lock: this.lockName,
+                  reason: 'error',
+               });
                return {
                   acquired: false,
                   error: error instanceof Error ? error.message : String(error),
@@ -383,6 +392,10 @@ export class DistributedLock {
       distributedLockAcquisitionsTotal.inc({
          lock: this.lockName,
          outcome: 'denied',
+      });
+      distributedLockFailuresTotal.inc({
+         lock: this.lockName,
+         reason: 'held',
       });
       logger.debug('Distributed lock held by another instance', {
          lockName: this.lockName,
@@ -403,6 +416,10 @@ export class DistributedLock {
          distributedLockAcquisitionsTotal.inc({
             lock: this.lockName,
             outcome: 'unavailable',
+         });
+         distributedLockFailuresTotal.inc({
+            lock: this.lockName,
+            reason: 'redis_unavailable',
          });
          logger.error(
             'Distributed lock unavailable (Redis unreachable); skipping job to avoid duplicate execution',

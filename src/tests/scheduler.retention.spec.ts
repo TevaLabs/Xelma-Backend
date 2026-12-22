@@ -170,5 +170,24 @@ describe("SchedulerService - Retention Policies", () => {
         "Starting scheduled retention policy execution",
       );
     });
+
+    it("should log multiplayerSessions retention results when returned", async () => {
+      const mockResults = [
+        {
+          entity: "multiplayerSessions",
+          deletedCount: 7,
+          cutoffDate: new Date(),
+          executionTime: 12,
+        },
+      ];
+
+      (retentionService.runAllPolicies as jest.Mock).mockResolvedValue(mockResults);
+
+      await schedulerService.runRetentionPolicies();
+
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("multiplayerSessions: 7 records deleted"),
+      );
+    });
   });
 });

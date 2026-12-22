@@ -167,6 +167,7 @@ cardinality is bounded by the number of scheduled jobs.
 | Metric | Labels | Meaning |
 |---|---|---|
 | `distributed_lock_acquisitions_total` | `lock`, `outcome` | `acquired`, `denied` (another replica), `denied_local` (overlapping tick), `unavailable` (fail-closed), `unlocked` (no Redis), `error` |
+| `distributed_lock_failures_total` | `lock`, `reason` | Failed acquisitions: `held` (already locked locally or by another replica), `redis_unavailable` (fail-closed), `error` (Redis command failed) |
 | `distributed_lock_renewals_total` | `lock`, `outcome` | `renewed`, `stolen`, `expired`, `error` |
 | `distributed_lock_lost_total` | `lock`, `reason` | `stolen`, `expired`, `redis_error`, `max_hold_exceeded` |
 | `distributed_locks_held` | `lock` | Locks currently held by this instance (0 or 1 per job) |
@@ -203,6 +204,14 @@ groups:
           severity: critical
         annotations:
           summary: "Scheduler job {{ $labels.lock }} is not running (Redis unreachable)"
+
+      # Lock acquisition commands are failing (beyond an already-held lock).
+      - alert: XelmaSchedulerLockAcquireErrors
+        expr: increase(distributed_lock_failures_total{reason="error"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduler job {{ $labels.lock }} is failing to acquire its lock"
 
       # REDIS_URL is missing. Fine on one replica, unsafe on several.
       - alert: XelmaSchedulerRunningUnlocked

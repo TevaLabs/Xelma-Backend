@@ -17,6 +17,7 @@ services:
   # ── Hackathon Demo ──────────────────────────────────────────────────────
   # Runs dist/server.js (src/server.ts → src/app.ts) with mock-data support.
   # No PostgreSQL migrations required — DATA_MODE=mock uses in-process data.
+  # Verify deploys with: SMOKE_PROFILE=hackathon node scripts/smoke-test.js <url>
   - type: web
     name: xelma-backend-hackathon
     env: node

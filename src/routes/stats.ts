@@ -17,12 +17,20 @@ const router = Router();
  *     responses:
  *       200:
  *         description: Platform stats
+ *         headers:
+ *           Cache-Control:
+ *             description: |
+ *               Short public cache window, so a CDN can serve the counters without
+ *               pinning stale numbers. Set with `STATS_CACHE_TTL_SECONDS` (default 5).
+ *             schema:
+ *               type: string
+ *               example: public, max-age=5, s-maxage=5, stale-while-revalidate=5
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/PlatformStatsResponse'
  *       500:
- *         description: Failed to retrieve stats
+ *         description: Failed to retrieve stats; never cached
  */
 
 /**

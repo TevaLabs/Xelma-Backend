@@ -99,4 +99,15 @@ describe("combined XP -> rank flow", () => {
     // 20 wins + 10 streak = 2000 + 500 = 2500 XP -> Silver (>=1500, <3000)
     expect(computeRankTitle(computeXp(20, 10))).toBe("Silver");
   });
+
+  it("is imported from user-rank.util with no duplicate definitions in user routers (#1119)", () => {
+    const fs = require("fs");
+    const path = require("path");
+    for (const rel of ["../routes/user.ts", "../routes/user.routes.ts"]) {
+      const source = fs.readFileSync(path.resolve(__dirname, rel), "utf8") as string;
+      expect(source).toMatch(/import\s*\{[^}]*computeXp[^}]*computeRankTitle[^}]*\}\s*from\s*['"]\.\.\/utils\/user-rank\.util['"]/);
+      expect(source).not.toMatch(/\bfunction\s+computeXp\b/);
+      expect(source).not.toMatch(/\bfunction\s+computeRankTitle\b/);
+    }
+  });
 });

@@ -116,6 +116,7 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
     it('returns platform stats schema', async () => {
       const res = await request(app).get('/api/stats');
       expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+, s-maxage=\d+/);
       expect(res.body).toEqual(
         expect.objectContaining({
           success: true,

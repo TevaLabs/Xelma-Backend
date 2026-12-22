@@ -12,6 +12,7 @@ interface RetentionConfig {
   authChallenges: RetentionPolicy;
   chatMessages: RetentionPolicy;
   auditLogs: RetentionPolicy;
+  multiplayerSessions: RetentionPolicy;
 }
 
 interface RetentionResult {
@@ -40,6 +41,14 @@ class RetentionService {
       auditLogs: {
         enabled: process.env.RETENTION_AUDIT_LOGS_ENABLED !== "false",
         ttlDays: parseInt(process.env.RETENTION_AUDIT_LOGS_TTL_DAYS || "90", 10),
+        batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
+      },
+      multiplayerSessions: {
+        enabled: process.env.RETENTION_MULTIPLAYER_SESSIONS_ENABLED !== "false",
+        ttlDays: parseInt(
+          process.env.RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS || "30",
+          10,
+        ),
         batchSize: parseInt(process.env.RETENTION_BATCH_SIZE || "1000", 10),
       },
     };
@@ -216,6 +225,59 @@ class RetentionService {
   }
 
   /**
+   * Clean up stale disconnected multiplayer sessions.
+   * Active sessions (disconnectedAt === null) are never deleted.
+   */
+  async cleanupMultiplayerSessions(): Promise<RetentionResult> {
+    const startTime = Date.now();
+    const policy = this.config.multiplayerSessions;
+
+    if (!policy.enabled) {
+      logger.info("Multiplayer sessions retention policy is disabled");
+      return {
+        entity: "multiplayerSessions",
+        deletedCount: 0,
+        cutoffDate: new Date(),
+        executionTime: 0,
+      };
+    }
+
+    try {
+      const cutoffDate = new Date();
+      cutoffDate.setDate(cutoffDate.getDate() - policy.ttlDays);
+
+      logger.info(
+        `Starting multiplayer sessions cleanup (TTL: ${policy.ttlDays} days, cutoff: ${cutoffDate.toISOString()})`,
+      );
+
+      const result = await prisma.multiplayerSession.deleteMany({
+        where: {
+          disconnectedAt: {
+            not: null,
+            lt: cutoffDate,
+          },
+        },
+      });
+
+      const executionTime = Date.now() - startTime;
+
+      logger.info(
+        `Multiplayer sessions cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
+      );
+
+      return {
+        entity: "multiplayerSessions",
+        deletedCount: result.count,
+        cutoffDate,
+        executionTime,
+      };
+    } catch (error) {
+      logger.error("Failed to cleanup multiplayer sessions:", error);
+      throw error;
+    }
+  }
+
+  /**
    * Run all retention policies
    */
   async runAllPolicies(): Promise<RetentionResult[]> {
@@ -246,6 +308,10 @@ class RetentionService {
         executionTime: Date.now() - idempotencyStartTime,
       });
 
+      // Run multiplayer sessions cleanup
+      const multiplayerResult = await this.cleanupMultiplayerSessions();
+      results.push(multiplayerResult);
+
       const totalDeleted = results.reduce((sum, r) => sum + r.deletedCount, 0);
       const totalTime = results.reduce((sum, r) => sum + r.executionTime, 0);
 
@@ -267,6 +333,7 @@ class RetentionService {
     authChallenges: { count: number; cutoffDate: Date };
     chatMessages: { count: number; cutoffDate: Date };
     auditLogs: { count: number; cutoffDate: Date };
+    multiplayerSessions: { count: number; cutoffDate: Date };
   }> {
     try {
       const authCutoff = new Date();
@@ -278,7 +345,12 @@ class RetentionService {
       const auditCutoff = new Date();
       auditCutoff.setDate(auditCutoff.getDate() - this.config.auditLogs.ttlDays);
 
-      const [authCount, chatCount, auditCount] = await Promise.all([
+      const multiplayerCutoff = new Date();
+      multiplayerCutoff.setDate(
+        multiplayerCutoff.getDate() - this.config.multiplayerSessions.ttlDays,
+      );
+
+      const [authCount, chatCount, auditCount, multiplayerCount] = await Promise.all([
         prisma.authChallenge.count({
           where: {
             OR: [
@@ -297,6 +369,14 @@ class RetentionService {
             timestamp: { lt: auditCutoff },
           },
         }),
+        prisma.multiplayerSession.count({
+          where: {
+            disconnectedAt: {
+              not: null,
+              lt: multiplayerCutoff,
+            },
+          },
+        }),
       ]);
 
       return {
@@ -311,6 +391,10 @@ class RetentionService {
         auditLogs: {
           count: auditCount,
           cutoffDate: auditCutoff,
+        },
+        multiplayerSessions: {
+          count: multiplayerCount,
+          cutoffDate: multiplayerCutoff,
         },
       };
     } catch (error) {
@@ -335,6 +419,10 @@ class RetentionService {
 
     if (this.config.auditLogs.ttlDays < 1) {
       errors.push("Audit logs TTL must be at least 1 day");
+    }
+
+    if (this.config.multiplayerSessions.ttlDays < 1) {
+      errors.push("Multiplayer sessions TTL must be at least 1 day");
     }
 
     if (this.config.authChallenges.batchSize < 1) {

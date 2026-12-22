@@ -8,12 +8,17 @@ const SCRIPT = path.join(ROOT, "scripts", "production-readiness-scorecard.js");
 
 // Plain Node script outside src/, so it is required rather than imported.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { hasRefreshRoute, metricsRouteIsProtected } = require(SCRIPT) as {
+const {
+  hasRefreshRoute,
+  metricsRouteIsProtected,
+  dockerfileCopiesVendor,
+} = require(SCRIPT) as {
   hasRefreshRoute: (authRoutesSource: string | null) => boolean;
   metricsRouteIsProtected: (
     metricsRoutesSource: string | null,
     appFactorySource: string | null,
   ) => boolean;
+  dockerfileCopiesVendor: (dockerfileSource: string | null) => boolean;
 };
 
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -101,8 +106,43 @@ describe("production-readiness scorecard heuristics (#632)", () => {
     });
   });
 
+  describe("Dockerfile vendor/xelma-bindings copy (#1116)", () => {
+    it("recognises the real Dockerfile", () => {
+      expect(dockerfileCopiesVendor(read("Dockerfile"))).toBe(true);
+    });
+
+    it("fails when COPY vendor is missing or commented out", () => {
+      const missingVendor = `
+        FROM node:22-alpine AS base
+        FROM base AS deps
+        COPY package.json package-lock.json ./
+        # COPY vendor ./vendor
+        RUN npm ci
+        FROM base AS runner
+        COPY package.json package-lock.json ./
+        RUN npm ci --omit=dev
+      `;
+      expect(dockerfileCopiesVendor(missingVendor)).toBe(false);
+      expect(dockerfileCopiesVendor(null)).toBe(false);
+    });
+
+    it("fails when multi-stage Dockerfile only copies vendor into deps and not runner", () => {
+      const depsOnly = `
+        FROM node:22-alpine AS base
+        FROM base AS deps
+        COPY package.json package-lock.json ./
+        COPY vendor ./vendor
+        RUN npm ci
+        FROM base AS runner
+        COPY package.json package-lock.json ./
+        RUN npm ci --omit=dev
+      `;
+      expect(dockerfileCopiesVendor(depsOnly)).toBe(false);
+    });
+  });
+
   describe("npm run scorecard", () => {
-    it("reports the three production checks individually and exits 0", () => {
+    it("reports the production checks individually and exits 0", () => {
       const result = spawnSync(process.execPath, [SCRIPT], {
         cwd: ROOT,
         encoding: "utf8",
@@ -116,6 +156,9 @@ describe("production-readiness scorecard heuristics (#632)", () => {
       );
       expect(result.stdout).toMatch(
         /PASS\s+\/metrics is protected by an auth guard \[required\]/,
+      );
+      expect(result.stdout).toMatch(
+        /PASS\s+Dockerfile copies vendor\/xelma-bindings into image \[required\]/,
       );
       expect(result.status).toBe(0);
     });

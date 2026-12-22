@@ -37,6 +37,12 @@ jest.mock('../services/oracle', () => ({
   },
 }));
 
+const mockCheckSchemaReadiness = jest.fn();
+
+jest.mock('../services/schema-readiness.service', () => ({
+  checkSchemaReadiness: (...args: unknown[]) => mockCheckSchemaReadiness(...args),
+}));
+
 import healthRouter from '../routes/health';
 
 function createHealthTestApp() {
@@ -52,6 +58,15 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     mockCheckRedisHealth.mockResolvedValue({ status: 'healthy', durationMs: 1 });
     mockSorobanGetHealth.mockReturnValue({ initialized: true });
     mockOracleIsRunning.mockReturnValue(false);
+    mockCheckSchemaReadiness.mockResolvedValue({
+      database: 'healthy',
+      schema: 'compatible',
+      appliedMigrations: 1,
+      totalMigrations: 1,
+      pendingMigrations: 0,
+      pendingNames: [],
+      ready: true,
+    });
   });
 
   it('GET /health/live returns 200 alive without touching DB, Redis, Soroban, or Oracle', async () => {
@@ -83,7 +98,7 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     expect(mockSorobanGetHealth).toHaveBeenCalled();
   });
 
-  it('GET /health/ready reports unhealthy when database probe fails', async () => {
+  it('GET /health/ready and GET /health return 503 unhealthy when database probe fails (#1115)', async () => {
     mockQueryRaw.mockRejectedValue(new Error('connection refused'));
     const app = createHealthTestApp();
 
@@ -93,9 +108,68 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     expect(res.body.data.status).toBe('unhealthy');
     expect(res.body.data.services.database.status).toBe('unhealthy');
 
+    const full = await request(app).get('/health');
+    expect(full.status).toBe(503);
+    expect(full.body.data.status).toBe('unhealthy');
+    expect(full.body.data.services.database.status).toBe('unhealthy');
+  });
+
+  it('GET /health returns 200 when degraded by default and 503 when HEALTH_DEGRADED_STATUS=503 (#1115)', async () => {
+    mockCheckRedisHealth.mockResolvedValue({ status: 'degraded', durationMs: 2 });
+    const app = createHealthTestApp();
+
+    const prev = process.env.HEALTH_DEGRADED_STATUS;
+    try {
+      delete process.env.HEALTH_DEGRADED_STATUS;
+      const defaultRes = await request(app).get('/health');
+      expect(defaultRes.status).toBe(200);
+      expect(defaultRes.body.data.status).toBe('degraded');
+
+      process.env.HEALTH_DEGRADED_STATUS = '503';
+      const strictRes = await request(app).get('/health');
+      expect(strictRes.status).toBe(503);
+      expect(strictRes.body.data.status).toBe('degraded');
+    } finally {
+      if (prev === undefined) {
+        delete process.env.HEALTH_DEGRADED_STATUS;
+      } else {
+        process.env.HEALTH_DEGRADED_STATUS = prev;
+      }
+    }
+  });
+
+  it('GET /health/ready returns 503 when schema migrations are pending', async () => {
+    mockCheckSchemaReadiness.mockResolvedValue({
+      database: 'healthy',
+      schema: 'outdated',
+      appliedMigrations: 1,
+      totalMigrations: 2,
+      pendingMigrations: 1,
+      pendingNames: ['20260130171720_add_wins_streak'],
+      ready: false,
+    });
+    const app = createHealthTestApp();
+
+    const res = await request(app).get('/health/ready');
+
+    expect(res.status).toBe(503);
+    expect(res.body.data.status).toBe('unhealthy');
+    expect(res.body.data.services.schema.status).toBe('outdated');
+    expect(res.body.data.services.schema.pendingMigrations).toBe(1);
+
     const legacy = await request(app).get('/health');
     expect(legacy.status).toBe(200);
-    expect(legacy.body.data.status).toBe('unhealthy');
+    expect(legacy.body.data.services.schema.status).toBe('outdated');
+  });
+
+  it('GET /health/ready returns 200 when schema migrations are applied', async () => {
+    const app = createHealthTestApp();
+
+    const res = await request(app).get('/health/ready');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('healthy');
+    expect(res.body.data.services.schema.status).toBe('healthy');
   });
 });
 

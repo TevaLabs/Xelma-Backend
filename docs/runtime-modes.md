@@ -24,9 +24,10 @@ behavior, or choosing the right flags for a deployment profile.
 |---|---|---|---|---|
 | `DATA_MODE` | `config.app.dataMode` | `live`, `mock` | `live` | `src/config/index.ts` |
 | `DATA_STORE` | `config.app.dataStore` | `postgres`, `memory` | auto (see below) | `src/config/index.ts` |
-| `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | `true` | `src/services/bet.service.ts` |
+| `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | unset = on-chain (`false`) | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `config.app.roundsMockMode` | `true`, `false` | `false` | `src/config/index.ts` |
 | `API_ONLY` | `process.env.API_ONLY` | `true`, `false` | `false` | `src/index.ts` |
+| `ENABLE_GLOBAL_API_RATE_LIMIT` | `process.env.ENABLE_GLOBAL_API_RATE_LIMIT` | `true`, `false` | `false` (full), always on (hackathon) | `src/app-factory.ts` |
 | `SOROBAN_FAIL_CLOSED` | `config.soroban.failClosed` | `true`, `false` | `false` | `src/config/index.ts` |
 
 ### DATA_STORE auto-derivation
@@ -63,12 +64,19 @@ Soroban or just record the intent **locally**.
 
 | `BET_STUB_MODE` | Behavior | Use case |
 |---|---|---|
-| `true` (default) | Bets recorded locally; no on-chain calls. Returns `{ state: "stub" }`. | Local dev, demos, hackathon — no Soroban keypairs needed |
-| `false` | Bets submitted to Soroban smart contract via `sorobanService.placeBet` / `placePrecisionBet`. | Production or Stellar testnet with deployed contract |
+| `true` | Bets recorded locally; no on-chain calls. Returns `{ state: "stub" }`. | Local dev, demos, hackathon — no Soroban keypairs needed |
+| `false` or unset | Bets submitted to Soroban smart contract via `sorobanService.placeBet` / `placePrecisionBet`. | Production or Stellar testnet with deployed contract |
 
 **Affected endpoints:** `POST /api/bets/up-down`, `POST /api/bets/precision`
 
 **Implementation:** `src/services/bet.service.ts` (`recordUpDownBet`, `recordPrecisionBet`)
+
+**Full-mode preflight:** On-chain mode (`BET_STUB_MODE=false` or unset) requires
+`SOROBAN_ADMIN_SECRET` and a contract id (`SOROBAN_CONTRACT_ID`, alias
+`CONTRACT_ID`) at startup. Missing either fails preflight before the server
+boots, instead of failing on the first bet. `BET_STUB_MODE=true` and hackathon
+mode (`DATA_MODE=mock`) skip these on-chain prerequisites. The production safety
+profile still enforces its stricter secret policy.
 
 > The active mode is logged at startup:
 > `Bet mode: STUB (no on-chain calls)` or `Bet mode: ON-CHAIN (Soroban)`.
@@ -107,7 +115,9 @@ cleanups.
 | `AuthChallenge` | `expiresAt` (challenge lifetime) and `RETENTION_AUTH_CHALLENGES_TTL_DAYS` (default `7`) | `expiresAt` passed **or** older than the TTL |
 | `IdempotencyKey` | Per-key `expiresAt`: 10 min default for `checkIdempotency`/`storeIdempotencyResult`, 24 h default for locks | `expiresAt` passed |
 | Chat messages / audit logs | `RETENTION_CHAT_MESSAGES_TTL_DAYS` / `RETENTION_AUDIT_LOGS_TTL_DAYS` (default `90`) | older than the TTL |
+| `MultiplayerSession` | `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` (default `30`), `RETENTION_MULTIPLAYER_SESSIONS_ENABLED` (default `true`) | `disconnectedAt` is non-null and older than the TTL (active sessions untouched) |
 | Outbox `PROCESSED` rows | `OUTBOX_RETENTION_DAYS` (default `7`) | `processedAt` older than the TTL (daily 03:30 cleanup) |
+| Outbox `FAILED` rows (post-DLQ escalation) | `OUTBOX_FAILED_RETENTION_DAYS` (default `30`) | `updatedAt` older than the TTL (same daily 03:30 cleanup); the `FailedDispatch` DLQ row is deleted separately by DLQ cleanup |
 | Failed-dispatch `RESOLVED` rows | `DLQ_RESOLVED_RETENTION_DAYS` (default `7`), cron `DLQ_CLEANUP_CRON` (`45 3 * * *`) | `resolvedAt` older than the TTL (daily DLQ cleanup) |
 
 Expired idempotency keys are also ignored on read, so a stale key cannot replay
@@ -124,6 +134,24 @@ moves them back to `PENDING` (or to `FAILED` + DLQ when attempts are exhausted).
 pending rows with previous attempts become eligible again.
 This makes delivery at-least-once after a crash; handlers should remain
 idempotent.
+
+### Scheduler locks without Redis (`REDIS_URL`, `SCHEDULER_LOCK_REQUIRED`)
+
+Every cron job in `src/services/scheduler.service.ts` runs under
+`withDistributedLock(...)` (`src/utils/distributed-lock.ts`). `REDIS_URL`
+unset is the supported single-instance local mode: it never blocks cron jobs.
+
+| `REDIS_URL` | Redis reachable | Behavior | Metric (`distributed_lock_acquisitions_total`) |
+|---|---|---|---|
+| unset (`SCHEDULER_LOCK_REQUIRED` unset/`false`) | — | **Runs** behind the in-process mutex with a warning per run. Safe only for a single replica. | `outcome="unlocked"` |
+| unset + `SCHEDULER_LOCK_REQUIRED=true` | — | **Fail-closed:** job skipped. | `outcome="unavailable"` |
+| set | yes | Normal distributed locking. | `outcome="acquired"` / `"denied"` |
+| set | no | **Fail-closed:** job skipped, error logged, no duplicate work. | `outcome="unavailable"` |
+
+The `unavailable` counter climbing means jobs are being skipped; alert on it
+(see `docs/multi-instance-deployment.md`). Tests for all three local/failure
+paths live in `src/tests/distributed-lock.spec.ts` (`Redis availability
+policy`).
 
 ### SOROBAN_FAIL_CLOSED
 
@@ -146,6 +174,19 @@ in `round.service`, `round.routes`, and `resolution.service`. Policy helper:
 > The active mode is logged at startup:
 > `Soroban money-path policy: FAIL-CLOSED ...` or `FAIL-OPEN ...`.
 
+### ENABLE_GLOBAL_API_RATE_LIMIT
+
+Opts the `full` backend into mounting the global `/api` read (`apiRateLimiter`)
+and write (`writeRateLimiter`) rate limiters as a safety net alongside per-route
+limiters (Issue #1122). Hackathon mode always enables `globalApiRateLimit`.
+
+| `ENABLE_GLOBAL_API_RATE_LIMIT` | Behavior in `full` mode | Use case |
+|---|---|---|
+| `false` (default) | Relies on per-route rate limiters only (`globalApiRateLimit: false`) | Backward-compatible default |
+| `true` | Mounts `apiRateLimiter` and `writeRateLimiter` across all `/api/*` routes | **Recommended for production** so newly added routes cannot ship without read/write limits |
+
+**Implementation:** `src/app-factory.ts` (`resolveFeatures`, `createApp`), `src/middleware/rateLimiter.middleware.ts`.
+
 ### ROUNDS_MOCK_MODE
 
 Controls whether the **round listing** endpoint skips Soroban and the database
@@ -162,6 +203,50 @@ and returns mock data immediately.
 `src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
 routers is mounted is decided by the app mode — see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### API_ONLY
+
+Controls whether `src/index.ts` (`startServer`) runs background oracle/round
+workers alongside the HTTP/WebSocket server, or runs as a stateless API node
+for split HTTP/worker deployments. Parsed case-insensitively by
+`isApiOnlyMode()` (`process.env.API_ONLY?.toLowerCase() === 'true'`).
+
+| Subsystem | `API_ONLY=false` (default) | `API_ONLY=true` |
+|---|---|---|
+| HTTP API routes | Active | Active |
+| WebSocket transport (`initializeSocket`) | Active | Active |
+| `SchedulerService` (outbox poller & retention jobs) | Active | Active (drains outbox in split deploys) |
+| `priceOracle.startPolling()` | Active | **Skipped** |
+| `roundSchedulerService.start()` | Active | **Skipped** |
+| `oracleService.start()` | Active | **Skipped** |
+| WebSocket price broadcast ticker (`setInterval`) | Active | **Skipped** |
+
+**Recommended split-deployment pairing:**
+- **API replicas (`API_ONLY=true`)**: horizontally scaled stateless HTTP + WebSocket nodes sharing `DATABASE_URL` and `REDIS_URL`.
+- **Worker replica (`API_ONLY=false`)**: runs price oracle polling, round scheduling, oracle service, and price broadcasts (guarded by Redis distributed locks when multiple workers run).
+
+**Implementation:** `src/index.ts` (`isApiOnlyMode`, `startServer`). Tests: `src/tests/api-only-mode.spec.ts`.
+
+---
+
+## Post-deploy smoke test profiles
+
+`scripts/smoke-test.js` supports two profiles via `SMOKE_PROFILE`:
+
+| Profile | Default health path | Checks executed | Use case |
+|---|---|---|---|
+| `full` (default) | `/health` | `GET /health`, `GET /api/rounds`, `GET /api/price`, `GET /api/leaderboard`, optional WebSocket | Production / staging full backend (`npm start`) |
+| `hackathon` | `/api/health` | `GET /api/health`, `GET /api/prices`, `GET /api/leaderboard` (skips DB-backed `/api/rounds`, legacy `/api/price`, and WebSocket by default) | Hackathon mock/demo server (`npm run start:hackathon`, `DATA_MODE=mock`) |
+
+Examples:
+```bash
+# Full production backend
+SMOKE_PROFILE=full node scripts/smoke-test.js https://api.example.com
+
+# Hackathon / mock-mode backend
+SMOKE_PROFILE=hackathon node scripts/smoke-test.js https://demo.example.com
+```
+`HEALTHCHECK_PATH` can still override the profile's default health path when needed.
 
 ---
 
@@ -234,16 +319,30 @@ ROUNDS_MOCK_MODE=true
 
 - No infrastructure needed. Run `npm run dev:hackathon`.
 
-### 5. API-only stateless node (split deployment)
+### 5. Split HTTP / worker deployment (`API_ONLY`)
 
+**API replica (stateless HTTP + WebSocket node):**
 ```env
 API_ONLY=true
 DATA_MODE=live
 DATABASE_URL=postgresql://...
+REDIS_URL=redis://...
 ```
 
-- Skips oracle polling, schedulers, and price ticker.
-- Still serves HTTP and WebSocket transport.
+- Serves HTTP routes, WebSocket transport, and `SchedulerService` (outbox/retention).
+- Skips `priceOracle` polling, `roundSchedulerService`, `oracleService`, and WebSocket price broadcast ticker.
+
+**Worker replica (background schedulers + oracle):**
+```env
+API_ONLY=false
+DATA_MODE=live
+ROUND_SCHEDULER_ENABLED=true
+AUTO_RESOLVE_ENABLED=true
+DATABASE_URL=postgresql://...
+REDIS_URL=redis://...
+```
+
+- Runs oracle polling, round scheduler, auto-resolution, and WebSocket price broadcasts.
 
 ---
 
@@ -297,6 +396,7 @@ for your current workflow.
 | `DATA_STORE` | `src/config/index.ts`, `src/repositories/` |
 | `BET_STUB_MODE` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `src/config/index.ts`, `src/services/round.service.ts` |
+| `API_ONLY` | `src/index.ts` (`isApiOnlyMode`, `startServer`) |
 | `SOROBAN_FAIL_CLOSED` | `src/config/index.ts`, `src/services/soroban.service.ts` |
 | Mock data | `src/data/mockData.ts` |
 

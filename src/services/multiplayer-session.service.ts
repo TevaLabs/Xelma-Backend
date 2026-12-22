@@ -296,8 +296,9 @@ class MultiplayerSessionService {
 
   /**
    * Mark the session as disconnected. The row is preserved (not deleted)
-   * so a future reconnect can restore rooms; retention/cleanup is the
-   * responsibility of a separate sweeper if/when one is added.
+   * so a future reconnect can restore rooms; stale disconnected rows older
+   * than `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` are removed on schedule
+   * by `RetentionService.cleanupMultiplayerSessions`.
    */
   async recordDisconnect(userId: string): Promise<void> {
     if (!userId) return;
@@ -342,9 +343,22 @@ class MultiplayerSessionService {
       return EMPTY_RESUME;
     }
   }
+  /**
+   * Delete disconnected sessions whose `disconnectedAt` is older than
+   * `cutoffDate`. Active sessions (`disconnectedAt: null`) are untouched.
+   */
+  async cleanupStaleDisconnectedSessions(cutoffDate: Date): Promise<number> {
+    const result = await prisma.multiplayerSession.deleteMany({
+      where: {
+        disconnectedAt: {
+          not: null,
+          lt: cutoffDate,
+        },
+      },
+    });
+    return result.count;
+  }
 }
-
-// Exported for testing purposes.
 export { asStringArray };
 
 export default new MultiplayerSessionService();
