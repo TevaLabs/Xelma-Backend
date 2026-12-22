@@ -4,6 +4,8 @@ import {
   expect,
   beforeAll,
   afterAll,
+  afterEach,
+  jest,
 } from "@jest/globals";
 import request from "supertest";
 import express from "express";
@@ -153,22 +155,67 @@ describeEducationTip("GET /api/education/tip - Integration Tests", () => {
     });
   });
 
-  describe("Validation Errors (400)", () => {
-    it("should return 400 when roundId is missing", async () => {
-      const response = await request(app).get("/api/education/tip").expect(400);
+  describe("Without roundId", () => {
+    const roundIds: string[] = [];
 
-      expect(response.body.error).toBe("ValidationError");
-      expect(response.body.message).toContain("roundId");
+    const createRound = async (data: {
+      endPrice: number | null;
+      resolvedAt: Date | null;
+      status?: "RESOLVED" | "ACTIVE";
+    }) => {
+      const round = await prisma.round.create({
+        data: {
+          mode: "UP_DOWN",
+          status: "RESOLVED",
+          startPrice: 1.0,
+          startTime: new Date("2098-01-01T00:00:00Z"),
+          endTime: new Date("2098-01-01T00:05:00Z"),
+          ...data,
+        },
+      });
+      roundIds.push(round.id);
+      return round;
+    };
+
+    afterEach(async () => {
+      await prisma.round.deleteMany({ where: { id: { in: roundIds } } });
+      roundIds.length = 0;
     });
 
+    it("should use the most recently resolved round", async () => {
+      // Far-future dates keep rounds from other suites out of the way.
+      await createRound({ endPrice: 1.05, resolvedAt: new Date("2099-01-01T00:00:00Z") });
+      const last = await createRound({ endPrice: 0.9, resolvedAt: new Date("2099-01-02T00:00:00Z") });
+      // None of these qualifies: no timestamp, no end price, not resolved.
+      await createRound({ endPrice: 1.2, resolvedAt: null });
+      await createRound({ endPrice: null, resolvedAt: new Date("2099-01-03T00:00:00Z") });
+      await createRound({ endPrice: null, resolvedAt: null, status: "ACTIVE" });
+
+      const response = await request(app).get("/api/education/tip").expect(200);
+
+      expect(response.body.roundId).toBe(last.id);
+      expect(response.body.metadata.outcome).toBe("down");
+      expect(response.body.metadata.priceChangePercent).toBe(-10);
+    });
+
+    it("should return 404 when no round has been resolved", async () => {
+      const findFirst = jest.spyOn(prisma.round, "findFirst").mockResolvedValueOnce(null);
+
+      const response = await request(app).get("/api/education/tip").expect(404);
+
+      expect(response.body.error).toBe("No resolved round available");
+      findFirst.mockRestore();
+    });
+  });
+
+  describe("Validation Errors (400)", () => {
     it("should return 400 for invalid UUID format", async () => {
       const response = await request(app)
         .get("/api/education/tip")
         .query({ roundId: "not-a-valid-uuid" })
         .expect(400);
 
-      expect(response.body.error).toBe("ValidationError");
-      expect(response.body.message).toContain("UUID");
+      expect(response.body.error).toContain("UUID");
     });
 
     it("should return 400 for empty roundId", async () => {
@@ -177,7 +224,7 @@ describeEducationTip("GET /api/education/tip - Integration Tests", () => {
         .query({ roundId: "" })
         .expect(400);
 
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toContain("UUID");
     });
   });
 
@@ -190,8 +237,7 @@ describeEducationTip("GET /api/education/tip - Integration Tests", () => {
         .query({ roundId: nonExistentId })
         .expect(404);
 
-      expect(response.body.error).toBe("NotFoundError");
-      expect(response.body.message).toBe("Round not found");
+      expect(response.body.error).toBe("Round not found");
     });
   });
 
@@ -202,8 +248,7 @@ describeEducationTip("GET /api/education/tip - Integration Tests", () => {
         .query({ roundId: unresolvedRoundId })
         .expect(422);
 
-      expect(response.body.error).toBe("BusinessRuleError");
-      expect(response.body.message).toContain("resolved");
+      expect(response.body.error).toContain("resolved");
     });
 
     it("should return 422 for round with missing price data", async () => {
@@ -223,8 +268,7 @@ describeEducationTip("GET /api/education/tip - Integration Tests", () => {
         .query({ roundId: incompletRound.id })
         .expect(422);
 
-      expect(response.body.error).toBe("BusinessRuleError");
-      expect(response.body.message).toContain("price data");
+      expect(response.body.error).toContain("price data");
 
       // Cleanup
       await prisma.round.deleteMany({ where: { id: 

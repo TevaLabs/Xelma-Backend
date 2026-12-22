@@ -2,6 +2,7 @@ jest.mock('../lib/prisma', () => ({
   prisma: {
     round: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
     },
   },
 }));
@@ -10,6 +11,7 @@ import { prisma } from '../lib/prisma';
 import educationTipService from '../services/education-tip.service';
 
 const mockedFindUnique = prisma.round.findUnique as unknown as jest.Mock;
+const mockedFindFirst = prisma.round.findFirst as unknown as jest.Mock;
 
 
 describe('EducationTipService', () => {
@@ -286,6 +288,45 @@ describe('EducationTipService', () => {
       const tip = await educationTipService.generateTip('test-round-13');
 
       expect(tip.metadata?.duration).toBe(600); // 10 minutes = 600 seconds
+    });
+  });
+
+  describe('generateTipForLastResolvedRound', () => {
+    it('should build the tip from the most recently resolved round', async () => {
+      mockedFindFirst.mockResolvedValue({ id: 'last-resolved-round' });
+      mockedFindUnique.mockResolvedValue({
+        id: 'last-resolved-round',
+        mode: 'UP_DOWN',
+        status: 'RESOLVED',
+        startPrice: 1.0,
+        endPrice: 0.9,
+        startTime: new Date('2024-01-01T00:00:00Z'),
+        endTime: new Date('2024-01-01T00:05:00Z'),
+      });
+
+      const tip = await educationTipService.generateTipForLastResolvedRound();
+
+      expect(tip.roundId).toBe('last-resolved-round');
+      expect(tip.metadata?.outcome).toBe('down');
+      expect(tip.metadata?.priceChangePercent).toBe(-10);
+      expect(mockedFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: 'RESOLVED', endPrice: { not: null } },
+          orderBy: [
+            { resolvedAt: { sort: 'desc', nulls: 'last' } },
+            { endTime: 'desc' },
+          ],
+        })
+      );
+    });
+
+    it('should throw when no round has been resolved', async () => {
+      mockedFindFirst.mockResolvedValue(null);
+
+      await expect(
+        educationTipService.generateTipForLastResolvedRound()
+      ).rejects.toThrow('No resolved round available');
+      expect(mockedFindUnique).not.toHaveBeenCalled();
     });
   });
 
