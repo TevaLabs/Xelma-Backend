@@ -3,12 +3,14 @@ import { Server as SocketIOServer } from 'socket.io';
 import type { DefaultEventsMap } from 'socket.io/dist/typed-events';
 import { verifyToken, verifyTokenDetailed } from './utils/jwt.util';
 import { prisma } from './lib/prisma';
+import { getConnectedRedisClient, isRedisConfigured } from './lib/redis';
 import websocketService from './services/websocket.service';
 import chatService from './services/chat.service';
 import multiplayerSessionService from './services/multiplayer-session.service';
 import logger from './utils/logger';
 import { initializeSocketAdapter } from './utils/socket-adapter';
 import config from './config';
+import { roomNameSchema, roundIdSchema } from './schemas/chat.schema';
 import {
    setSocketConnectionsActive,
    websocketConnectionEventsTotal,
@@ -35,6 +37,16 @@ let ioInstance: SocketIOServer | null = null;
 export { getCorsOrigins } from './utils/cors';
 import { getCorsOrigins } from './utils/cors';
 
+function isAuthorizedPrivateRoomJoin(
+   socket: AuthenticatedSocket,
+   room: string,
+): boolean {
+   if (!room.startsWith('user:')) return true;
+   if (!socket.userId) return false;
+   const expectedRoom = `user:${socket.userId}`;
+   return room === expectedRoom;
+}
+
 // Extended socket with walletAddress attached directly alongside SocketData
 interface AuthenticatedSocket extends TypedSocket {
    userId?: string;
@@ -43,18 +55,42 @@ interface AuthenticatedSocket extends TypedSocket {
    tokenExpiresAt?: number;
 }
 
+export interface SocketRateLimiterRedisClient {
+   zRemRangeByScore(key: string, min: number | string, max: number | string): Promise<number>;
+   zCard(key: string): Promise<number>;
+   zAdd(key: string, members: { score: number; value: string }): Promise<number>;
+   pExpire(key: string, milliseconds: number): Promise<boolean | number>;
+   del(key: string): Promise<number>;
+}
+
+export interface SocketRateLimiterOptions {
+   keyPrefix?: string;
+   getRedisClient?: () => Promise<SocketRateLimiterRedisClient | null>;
+}
+
 /**
- * In-memory sliding-window rate limiter for WebSocket events.
+ * Sliding-window rate limiter for WebSocket events (Issue #1125).
  * Keyed by userId so each user has an independent quota.
+ *
+ * Uses Redis sorted sets when REDIS_URL is configured (so multiple replicas
+ * share the same per-user quota), and falls back transparently to an
+ * in-memory Map when Redis is unconfigured or unreachable.
  */
 export class SocketRateLimiter {
    private windows = new Map<string, number[]>();
+   private readonly keyPrefix: string;
+   private readonly getRedisClientFn?: () => Promise<SocketRateLimiterRedisClient | null>;
 
    constructor(
       private readonly max: number,
-      private readonly windowMs: number
-   ) {}
+      private readonly windowMs: number,
+      options: SocketRateLimiterOptions = {}
+   ) {
+      this.keyPrefix = options.keyPrefix ?? 'xelma:socket:ratelimit:';
+      this.getRedisClientFn = options.getRedisClient;
+   }
 
+   /** Synchronous in-memory sliding-window check (used in local/fallback mode). */
    isAllowed(key: string): boolean {
       const now = Date.now();
       const timestamps = (this.windows.get(key) ?? []).filter(
@@ -69,12 +105,75 @@ export class SocketRateLimiter {
       return true;
    }
 
-   /** Reset state for a specific key (or all keys if omitted). Used in tests. */
+   /**
+    * Distributed sliding-window check backed by Redis when configured,
+    * falling back to in-memory limiting when Redis is unavailable.
+    */
+   async isAllowedAsync(key: string): Promise<boolean> {
+      const client = await this.resolveRedisClient();
+      if (!client) {
+         return this.isAllowed(key);
+      }
+
+      const redisKey = `${this.keyPrefix}${key}`;
+      const now = Date.now();
+      const windowStart = now - this.windowMs;
+
+      try {
+         await client.zRemRangeByScore(redisKey, '-inf', windowStart);
+         const currentCount = await client.zCard(redisKey);
+         if (currentCount >= this.max) {
+            return false;
+         }
+         const member = `${now}-${Math.random().toString(36).slice(2, 10)}`;
+         await client.zAdd(redisKey, { score: now, value: member });
+         await client.pExpire(redisKey, this.windowMs);
+         return true;
+      } catch (error) {
+         logger.warn(
+            `[socket-rate-limiter] Redis check failed for key ${key}, falling back to memory: ${(error as Error).message}`
+         );
+         return this.isAllowed(key);
+      }
+   }
+
+   private async resolveRedisClient(): Promise<SocketRateLimiterRedisClient | null> {
+      if (this.getRedisClientFn) {
+         try {
+            return await this.getRedisClientFn();
+         } catch {
+            return null;
+         }
+      }
+      if (!isRedisConfigured()) {
+         return null;
+      }
+      try {
+         return (await getConnectedRedisClient()) as unknown as SocketRateLimiterRedisClient | null;
+      } catch {
+         return null;
+      }
+   }
+
+   /** Reset in-memory state for a specific key (or all keys if omitted). Used in tests. */
    reset(key?: string): void {
       if (key !== undefined) {
          this.windows.delete(key);
       } else {
          this.windows.clear();
+      }
+   }
+
+   /** Reset both in-memory and Redis state for a specific key. */
+   async resetAsync(key: string): Promise<void> {
+      this.windows.delete(key);
+      const client = await this.resolveRedisClient();
+      if (client) {
+         try {
+            await client.del(`${this.keyPrefix}${key}`);
+         } catch {
+            // Best-effort cleanup
+         }
       }
    }
 }
@@ -494,6 +593,11 @@ export async function initializeSocket(
             roundId = data.roundId;
          }
 
+         if (roundId && !roundIdSchema.safeParse(roundId).success) {
+            socket.emit('error', { message: 'Invalid round id' });
+            return;
+         }
+
          const room = roundId ? `round:${roundId}` : 'round';
          socket.join(room);
          logger.info(`Socket ${socket.id} joined room: ${room}`);
@@ -511,6 +615,11 @@ export async function initializeSocket(
             roundId = data;
          } else if (data && typeof data === 'object') {
             roundId = data.roundId;
+         }
+
+         if (roundId && !roundIdSchema.safeParse(roundId).success) {
+            socket.emit('error', { message: 'Invalid round id' });
+            return;
          }
 
          const room = roundId ? `round:${roundId}` : 'round';
@@ -610,7 +719,7 @@ export async function initializeSocket(
                return;
             }
 
-            if (!chatRateLimiter.isAllowed(socket.userId)) {
+            if (!(await chatRateLimiter.isAllowedAsync(socket.userId))) {
                logger.warn(
                   `Chat rate limit exceeded for user ${socket.userId}`
                );
@@ -662,7 +771,7 @@ export async function initializeSocket(
       );
 
       // Join user notification room (for authenticated users)
-      socket.on('join:notifications', () => {
+      socket.on('join:notifications', (room?: string) => {
          if (!socket.userId) {
             const errPayload: GenericErrorPayload = {
                message: 'Authentication required for notifications',
@@ -670,13 +779,40 @@ export async function initializeSocket(
             socket.emit('error', errPayload);
             return;
          }
-         socket.join(`user:${socket.userId}`);
-         const joinedNotif: RoomEventPayload = { room: 'notifications' };
+
+         const targetRoom =
+            typeof room === 'string' && room.trim().length > 0
+               ? room.trim()
+               : `user:${socket.userId}`;
+
+         if (!roomNameSchema.safeParse(targetRoom).success) {
+            socket.emit('error', { message: 'Invalid room name' });
+            return;
+         }
+
+         if (!isAuthorizedPrivateRoomJoin(socket, targetRoom)) {
+            const errPayload: GenericErrorPayload = {
+               message: `Unauthorized room join: ${targetRoom}. You can only join your own private room.`,
+            };
+            socket.emit('error', errPayload);
+            logger.warn(
+               `Blocked unauthorized room join for socket ${socket.id}: ${targetRoom} (user: ${socket.userId})`,
+            );
+            return;
+         }
+
+         socket.join(targetRoom);
+         // Ack with generic 'notifications' for backwards-compat when joining own room;
+         // if caller explicitly asked for a room name, echo that room so tests and
+         // multi-room clients can correlate.
+         const ackRoom =
+            targetRoom === `user:${socket.userId}` ? 'notifications' : targetRoom;
+         const joinedNotif: RoomEventPayload = { room: ackRoom as any };
+         // Also emit the concrete room for clients that track exact rooms (useful for testing ACL denial)
+         // To keep backwards-compat, we emit 'notifications' for the default case but the socket is
+         // actually in `user:${userId}`; multi-node emit via websocket.service still targets `user:${userId}`.
          socket.emit('room:joined', joinedNotif);
-         void multiplayerSessionService.addRoom(
-            socket.userId,
-            `user:${socket.userId}`
-         );
+         void multiplayerSessionService.addRoom(socket.userId, targetRoom);
       });
 
       // Issue #194: clients can checkpoint opaque session metadata

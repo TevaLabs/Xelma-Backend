@@ -25,8 +25,9 @@ const integrationTestFiles = [
   "performance.spec.ts",
   "prediction-concurrency.spec.ts",
   "tournament-concurrency.spec.ts",
+  "tournament-lifecycle.spec.ts",
   "predictions.routes.spec.ts",
-  "rate-limit-visibility.spec.ts",
+  "rate-limit-redis-store.integration.spec.ts",
   "requestId.middleware.spec.ts",
   "requestId.spec.ts",
   "resolution-concurrency.spec.ts",
@@ -43,10 +44,14 @@ const integrationTestFiles = [
   "tournaments.routes.spec.ts",
   "route-parity.spec.ts",
   "socket.spec.ts",
+  "stats-rebuild.integration.spec.ts",
   "user.routes.spec.ts",
   "validate.middleware.spec.ts",
   "redis-adapter.spec.ts",
 ];
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Base configuration shared between unit and integration tests
 const baseConfig: Partial<JestConfig> = {
@@ -78,8 +83,13 @@ const unitConfig: JestConfig = {
   ],
   testPathIgnorePatterns: [
     "/node_modules/",
-    // Integration test files (DB, HTTP listener, or cross-service tests)
-    ...integrationTestFiles,
+    // Integration test files (DB, HTTP listener, or cross-service tests).
+    // Anchored on the path separator so a bare basename such as
+    // "bets.routes.spec.ts" cannot also swallow "hackathon-bets.routes.spec.ts",
+    // which would leave that suite matched by neither project and never run.
+    ...integrationTestFiles.map(
+      (file) => `[\\/]${escapeRegExp(file)}$`,
+    ),
   ],
   setupFiles: ["<rootDir>/jest.setup.js"],
 };

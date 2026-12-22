@@ -3,6 +3,8 @@ import { prisma } from '../lib/prisma';
 import { Decimal } from '@prisma/client/runtime/library';
 import { BusinessRuleError, ErrorCode } from '../utils/errors';
 import logger from '../utils/logger';
+import websocketService from './websocket.service';
+import type { BetAcceptedPayload } from '../types/socket-events';
 
 export interface PlaceBetInput {
   userId: string;
@@ -47,7 +49,11 @@ export class HackathonService {
     const { userId, roundId, amount, side } = input;
     const decimalAmount = toDecimal(amount);
 
-    return prisma.$transaction(async (tx) => {
+    // Captured inside the transaction so the socket event can be emitted only
+    // after commit — never from inside the transactional callback.
+    let walletAddress = '';
+
+    const result = await prisma.$transaction(async (tx) => {
       const round = await tx.round.findUnique({
         where: { id: roundId },
       });
@@ -106,6 +112,8 @@ export class HackathonService {
         `Hackathon bet placed: user=${userId}, round=${roundId}, side=${side}, amount=${toNumber(decimalAmount)}`,
       );
 
+      walletAddress = user.walletAddress;
+
       return {
         userId,
         roundId,
@@ -116,6 +124,21 @@ export class HackathonService {
         poolDown: updatedRound!.poolDown,
       };
     });
+
+    // Socket parity with the full-mode bet flow: a hackathon bet is a real
+    // accepted bet, so clients must observe the same `bet:accepted` event.
+    // Same payload shape as the full app's outbox → websocket dispatch.
+    const payload: BetAcceptedPayload = {
+      roundId,
+      address: walletAddress,
+      amount: amount.toString(),
+      side,
+      mode: 'UP_DOWN',
+      state: 'accepted',
+    };
+    websocketService.emitBetAccepted(payload);
+
+    return result;
   }
 
   async getRounds() {
@@ -127,9 +150,9 @@ export class HackathonService {
           asset: r.asset,
           mode: r.mode,
           status: r.status,
-          startPrice: r.startPrice,
-          poolUp: r.poolUp,
-          poolDown: r.poolDown,
+          startPrice: toNumber(r.startPrice),
+          poolUp: r.poolUp != null ? toNumber(r.poolUp) : null,
+          poolDown: r.poolDown != null ? toNumber(r.poolDown) : null,
           closesAt: r.closesAt,
         };
       }
@@ -138,8 +161,8 @@ export class HackathonService {
         asset: r.asset,
         mode: r.mode,
         status: r.status,
-        startPrice: r.startPrice,
-        totalPool: r.totalPool,
+        startPrice: toNumber(r.startPrice),
+        totalPool: r.totalPool != null ? toNumber(r.totalPool) : null,
         predictionCount: r.predictionCount,
         closesAt: r.closesAt,
       };
@@ -225,19 +248,23 @@ export class HackathonService {
         });
       }
 
+      const decimalAmount = toDecimal(amount);
+      const decimalPredictedPrice =
+        predictedPrice !== undefined ? toDecimal(predictedPrice) : undefined;
+
       await tx.mockBet.create({
         data: {
           roundId,
           address,
-          amount,
+          amount: decimalAmount,
           side,
-          predictedPrice,
+          predictedPrice: decimalPredictedPrice,
         },
       });
 
       await tx.mockLeaderboard.update({
         where: { address },
-        data: { balance: { decrement: amount } },
+        data: { balance: { decrement: toNumber(decimalAmount) } },
       });
 
       const round = await tx.mockRound.findUnique({ where: { id: roundId } });
@@ -247,20 +274,32 @@ export class HackathonService {
             where: { id: roundId },
             data:
               side === 'UP'
-                ? { poolUp: { increment: amount } }
-                : { poolDown: { increment: amount } },
+                ? { poolUp: { increment: decimalAmount } }
+                : { poolDown: { increment: decimalAmount } },
           });
         } else if (round.mode === 'precision') {
           await tx.mockRound.update({
             where: { id: roundId },
             data: {
-              totalPool: { increment: amount },
+              totalPool: { increment: decimalAmount },
               predictionCount: { increment: 1 },
             },
           });
         }
       }
     });
+
+    // Mock/hackathon bets use the same socket contract as full-mode bets.
+    // `state: 'stub'` mirrors the full app's BET_STUB_MODE dispatch.
+    const payload: BetAcceptedPayload = {
+      roundId,
+      address,
+      amount: amount.toString(),
+      side,
+      mode: predictedPrice !== undefined ? 'PRECISION' : 'UP_DOWN',
+      state: 'stub',
+    };
+    websocketService.emitBetAccepted(payload);
   }
 }
 

@@ -9,6 +9,11 @@
 import { Router, Request, Response } from 'express';
 import { DispatchChannel, DispatchStatus } from '@prisma/client';
 import { requireAdmin } from '../middleware/auth.middleware';
+import { validate } from '../middleware/validate.middleware';
+import {
+  retryAllBodySchema,
+  retryOneBodySchema,
+} from '../schemas/dead-letter.schema';
 import deadLetterQueueService, {
   RetryHandlers,
 } from '../services/dead-letter-queue.service';
@@ -58,8 +63,8 @@ function parseInt32(raw: unknown, fallback: number): number {
 function parseDryRun(req: Request): boolean {
   const fromQuery = req.query.dryRun;
   if (fromQuery === 'true' || fromQuery === '1') return true;
-  const fromBody = req.body?.dryRun;
-  return fromBody === true || fromBody === 'true';
+  // Body has already been validated/normalised to boolean by Zod.
+  return req.body?.dryRun === true;
 }
 
 /**
@@ -100,10 +105,33 @@ router.get('/', requireAdmin, async (req: Request, res: Response) => {
  *       - Admin
  *     security:
  *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               limit:
+ *                 type: integer
+ *                 minimum: 1
+ *                 description: Maximum entries to replay (clamped to [1, 200], default 50).
+ *               dryRun:
+ *                 type: boolean
+ *                 description: When true, preview the replay without dispatching.
+ *     responses:
+ *       200:
+ *         description: Replay summary (or dry-run previews)
+ *       400:
+ *         description: Invalid request body
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.post('/retry-all', requireAdmin, async (req: Request, res: Response) => {
+router.post('/retry-all', requireAdmin, validate(retryAllBodySchema), async (req: Request, res: Response) => {
   try {
-    const limit = parseInt32(req.body?.limit ?? req.query?.limit, 50);
+    const limit = req.body.limit ?? parseInt32(req.query?.limit, 50);
     const dryRun = parseDryRun(req);
     const result = await deadLetterQueueService.retryAll(
       buildRetryHandlers(),
@@ -127,8 +155,29 @@ router.post('/retry-all', requireAdmin, async (req: Request, res: Response) => {
  *       - Admin
  *     security:
  *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               dryRun:
+ *                 type: boolean
+ *                 description: When true, preview the replay without dispatching.
+ *     responses:
+ *       200:
+ *         description: Replay result (or dry-run preview)
+ *       400:
+ *         description: Invalid request body
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: Dead-letter entry not found
  */
-router.post('/:id/retry', requireAdmin, async (req: Request, res: Response) => {
+router.post('/:id/retry', requireAdmin, validate(retryOneBodySchema), async (req: Request, res: Response) => {
   try {
     const dryRun = parseDryRun(req);
     const result = await deadLetterQueueService.retry(

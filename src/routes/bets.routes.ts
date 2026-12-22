@@ -28,9 +28,9 @@ import {
   ExternalServiceError,
   NotFoundError,
 } from "../utils/errors";
-import { sendSuccess } from "../utils/response";
 import { serializeBet } from "../serializers/monetary.serializer";
 import { prisma } from "../lib/prisma";
+import { executeBet } from "./bet-execution";
 
 const router = Router();
 
@@ -42,6 +42,12 @@ const router = Router();
  *     tags: [bets]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: header
+ *         name: Idempotency-Key
+ *         schema: { type: string }
+ *         required: false
+ *         description: Replaying the same key and body returns the original response without recording another bet
  *     requestBody:
  *       required: true
  *       content:
@@ -60,6 +66,8 @@ const router = Router();
  *         description: Missing or invalid JWT
  *       400:
  *         description: Validation error
+ *       409:
+ *         description: Idempotency key conflict
  */
 router.post(
   "/up-down",
@@ -68,111 +76,10 @@ router.post(
   betRateLimiter,
   validate(upDownBetSchema),
   (async (req: any, res: Response, next: NextFunction) => {
-    const idempotencyKey = req.headers["idempotency-key"] as string | undefined;
-    const userId = req.user.userId;
-    const endpoint = "/api/bets/up-down";
-    let lockAcquired = false;
-    let operationCompleted = false;
-
-    const execute = async () => {
-      if (idempotencyKey) {
-        if (!isValidIdempotencyKey(idempotencyKey)) {
-          throw new ValidationError(
-            "Invalid Idempotency-Key format. Must be 8-255 alphanumeric characters."
-          );
-        }
-
-        const lockResult = await acquireIdempotencyLock(
-          userId,
-          endpoint,
-          idempotencyKey,
-          req.body,
-          24 // TTL hours
-        );
-
-        if (lockResult.isIdempotent && lockResult.cachedResponse) {
-          return res
-            .status(lockResult.cachedResponse.status)
-            .json(lockResult.cachedResponse.body);
-        }
-
-        if (lockResult.error === IDEMPOTENCY_STORE_UNAVAILABLE) {
-          throw new ExternalServiceError(
-            "Idempotency store unavailable. Please try again.",
-            ErrorCode.EXTERNAL_SERVICE_ERROR
-          );
-        }
-
-        if (lockResult.error) {
-          throw new ConflictError(
-            lockResult.error,
-            ErrorCode.IDEMPOTENCY_KEY_CONFLICT
-          );
-        }
-
-        lockAcquired = !!lockResult.lockAcquired;
-      }
-
-      const result = await betService.recordUpDownBet(req.body, idempotencyKey);
-      operationCompleted = true;
-      const data = {
-        message: result.state === "stub" ? "Bet recorded (stub)" : "Bet placed on-chain",
-        state: result.state,
-        betId: result.betId,
-        status: result.status,
-        ...(result.txHash ? { txHash: result.txHash } : {}),
-      };
-      const responseBody = { success: true as const, data };
-
-      if (idempotencyKey && lockAcquired) {
-        await storeIdempotencyResult(
-          userId,
-          endpoint,
-          idempotencyKey,
-          req.body,
-          200,
-          responseBody,
-          { ttlHours: 24 }
-        );
-      }
-
-      return sendSuccess(res, data);
-    };
-
-    try {
-      if (idempotencyKey) {
-        // Fail-closed distributed lock (Redis) in front of the Prisma flow so
-        // concurrent replicas cannot both process the same key.
-        await withDistributedIdempotencyLock(
-          userId,
-          endpoint,
-          idempotencyKey,
-          execute
-        );
-      } else {
-        await execute();
-      }
-    } catch (error: any) {
-      if (idempotencyKey && lockAcquired && !operationCompleted) {
-        await releaseIdempotencyLock(userId, endpoint, idempotencyKey);
-      }
-
-      if (error instanceof DistributedIdempotencyLockUnavailableError) {
-        return next(new ExternalServiceError(
-          "Distributed idempotency lock unavailable. Please try again.",
-          ErrorCode.EXTERNAL_SERVICE_ERROR
-        ));
-      }
-
-      if (error instanceof IdempotencyStoreUnavailableError) {
-        return next(new ExternalServiceError(
-          "Idempotency store unavailable. Please try again.",
-          ErrorCode.EXTERNAL_SERVICE_ERROR
-        ));
-      }
-
-      return next(error);
-    }
+    await executeBet(req, res, next, {
+      kind: "up-down",
+      endpoint: "/api/bets/up-down",
+    });
   }) as any,
 );
 
@@ -210,111 +117,10 @@ router.post(
   betRateLimiter,
   validate(precisionBetSchema),
   (async (req: any, res: Response, next: NextFunction) => {
-    const idempotencyKey = req.headers["idempotency-key"] as string | undefined;
-    const userId = req.user.userId;
-    const endpoint = "/api/bets/precision";
-    let lockAcquired = false;
-    let operationCompleted = false;
-
-    const execute = async () => {
-      if (idempotencyKey) {
-        if (!isValidIdempotencyKey(idempotencyKey)) {
-          throw new ValidationError(
-            "Invalid Idempotency-Key format. Must be 8-255 alphanumeric characters."
-          );
-        }
-
-        const lockResult = await acquireIdempotencyLock(
-          userId,
-          endpoint,
-          idempotencyKey,
-          req.body,
-          24 // TTL hours
-        );
-
-        if (lockResult.isIdempotent && lockResult.cachedResponse) {
-          return res
-            .status(lockResult.cachedResponse.status)
-            .json(lockResult.cachedResponse.body);
-        }
-
-        if (lockResult.error === IDEMPOTENCY_STORE_UNAVAILABLE) {
-          throw new ExternalServiceError(
-            "Idempotency store unavailable. Please try again.",
-            ErrorCode.EXTERNAL_SERVICE_ERROR
-          );
-        }
-
-        if (lockResult.error) {
-          throw new ConflictError(
-            lockResult.error,
-            ErrorCode.IDEMPOTENCY_KEY_CONFLICT
-          );
-        }
-
-        lockAcquired = !!lockResult.lockAcquired;
-      }
-
-      const result = await betService.recordPrecisionBet(req.body, idempotencyKey);
-      operationCompleted = true;
-      const data = {
-        message: result.state === "stub" ? "Bet recorded (stub)" : "Bet placed on-chain",
-        state: result.state,
-        betId: result.betId,
-        status: result.status,
-        ...(result.txHash ? { txHash: result.txHash } : {}),
-      };
-      const responseBody = { success: true as const, data };
-
-      if (idempotencyKey && lockAcquired) {
-        await storeIdempotencyResult(
-          userId,
-          endpoint,
-          idempotencyKey,
-          req.body,
-          200,
-          responseBody,
-          { ttlHours: 24 }
-        );
-      }
-
-      return sendSuccess(res, data);
-    };
-
-    try {
-      if (idempotencyKey) {
-        // Fail-closed distributed lock (Redis) in front of the Prisma flow so
-        // concurrent replicas cannot both process the same key.
-        await withDistributedIdempotencyLock(
-          userId,
-          endpoint,
-          idempotencyKey,
-          execute
-        );
-      } else {
-        await execute();
-      }
-    } catch (error: any) {
-      if (idempotencyKey && lockAcquired && !operationCompleted) {
-        await releaseIdempotencyLock(userId, endpoint, idempotencyKey);
-      }
-
-      if (error instanceof DistributedIdempotencyLockUnavailableError) {
-        return next(new ExternalServiceError(
-          "Distributed idempotency lock unavailable. Please try again.",
-          ErrorCode.EXTERNAL_SERVICE_ERROR
-        ));
-      }
-
-      if (error instanceof IdempotencyStoreUnavailableError) {
-        return next(new ExternalServiceError(
-          "Idempotency store unavailable. Please try again.",
-          ErrorCode.EXTERNAL_SERVICE_ERROR
-        ));
-      }
-
-      return next(error);
-    }
+    await executeBet(req, res, next, {
+      kind: "precision",
+      endpoint: "/api/bets/precision",
+    });
   }) as any,
 );
 
@@ -407,7 +213,8 @@ router.post(
         lockAcquired = !!lockResult.lockAcquired;
       }
 
-      const result = await betService.claimWinnings(req.body.address, idempotencyKey);
+      const requestId = (req as any).requestId as string | undefined;
+      const result = await betService.claimWinnings(req.body.address, idempotencyKey, requestId);
       const responseBody = {
         success: true,
         message:
@@ -417,6 +224,7 @@ router.post(
         state: result.state,
         amount: result.amount,
         ...(result.txHash ? { txHash: result.txHash } : {}),
+        ...(requestId ? { requestId } : {}),
       };
 
       if (idempotencyKey && lockAcquired) {
@@ -545,6 +353,45 @@ router.get(
         count: bets.length,
         bets: bets.map((bet) => serializeBet(bet as unknown as Record<string, unknown>)),
       });
+    } catch (error) {
+      next(error);
+    }
+  }),
+);
+
+/**
+ * @swagger
+ * /api/bets/reconciliation/round/{roundId}:
+ *   get:
+ *     summary: Reconciliation report for one round
+ *     description: >
+ *       Admin-only. Returns per-status counts for the round plus a list of
+ *       bets whose status and on-chain fields do not agree, so operators can
+ *       spot mismatches without scanning raw records.
+ *     tags: [bets]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: roundId
+ *         required: true
+ *         schema: { type: string }
+ *         description: Round whose bets should be reconciled
+ *     responses:
+ *       200:
+ *         description: Per-status counts and mismatch list for the round
+ *       401:
+ *         description: Missing or invalid JWT
+ *       403:
+ *         description: Admin access required
+ */
+router.get(
+  "/reconciliation/round/:roundId",
+  requireAdmin,
+  (async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const report = await betService.getRoundReconciliationReport(req.params.roundId);
+      res.json({ success: true, report });
     } catch (error) {
       next(error);
     }

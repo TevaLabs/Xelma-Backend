@@ -24,12 +24,15 @@ describe("RetentionService", () => {
       expect(config).toHaveProperty("authChallenges");
       expect(config).toHaveProperty("chatMessages");
       expect(config).toHaveProperty("auditLogs");
+      expect(config).toHaveProperty("multiplayerSessions");
       expect(config.authChallenges).toHaveProperty("enabled");
       expect(config.authChallenges).toHaveProperty("ttlDays");
       expect(config.chatMessages).toHaveProperty("enabled");
       expect(config.chatMessages).toHaveProperty("ttlDays");
       expect(config.auditLogs).toHaveProperty("enabled");
       expect(config.auditLogs).toHaveProperty("ttlDays");
+      expect(config.multiplayerSessions).toHaveProperty("enabled");
+      expect(config.multiplayerSessions).toHaveProperty("ttlDays");
     });
   });
 
@@ -284,19 +287,68 @@ describe("RetentionService", () => {
     });
   });
 
+  describe("cleanupMultiplayerSessions", () => {
+    it("should delete disconnected multiplayer sessions older than TTL while leaving active sessions untouched", async () => {
+      const mockDeleteResult = { count: 12 };
+      jest
+        .spyOn(prisma.multiplayerSession, "deleteMany")
+        .mockResolvedValue(mockDeleteResult);
+
+      const result = await retentionService.cleanupMultiplayerSessions();
+
+      expect(result.entity).toBe("multiplayerSessions");
+      expect(result.deletedCount).toBe(12);
+      expect(result.cutoffDate).toBeInstanceOf(Date);
+      expect(prisma.multiplayerSession.deleteMany).toHaveBeenCalledWith({
+        where: {
+          disconnectedAt: {
+            not: null,
+            lt: expect.any(Date),
+          },
+        },
+      });
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("Multiplayer sessions cleanup completed"),
+      );
+    });
+
+    it("should skip deletion when RETENTION_MULTIPLAYER_SESSIONS_ENABLED is false", async () => {
+      const originalEnv = process.env;
+      process.env = {
+        ...originalEnv,
+        RETENTION_MULTIPLAYER_SESSIONS_ENABLED: "false",
+      };
+
+      jest.resetModules();
+      const { default: testRetentionService } = await import(
+        "../services/retention.service"
+      );
+      const spy = jest.spyOn(prisma.multiplayerSession, "deleteMany");
+
+      const result = await testRetentionService.cleanupMultiplayerSessions();
+      expect(result.entity).toBe("multiplayerSessions");
+      expect(result.deletedCount).toBe(0);
+      expect(spy).not.toHaveBeenCalled();
+
+      process.env = originalEnv;
+    });
+  });
+
   describe("runAllPolicies", () => {
     it("should execute all retention policies", async () => {
       const mockAuthResult = { count: 5 };
       const mockChatResult = { count: 100 };
       const mockAuditResult = { count: 75 };
+      const mockSessionResult = { count: 4 };
       
       jest.spyOn(prisma.authChallenge, "deleteMany").mockResolvedValue(mockAuthResult);
       jest.spyOn(prisma.message, "deleteMany").mockResolvedValue(mockChatResult);
       jest.spyOn(prisma.auditLog, "deleteMany").mockResolvedValue(mockAuditResult);
+      jest.spyOn(prisma.multiplayerSession, "deleteMany").mockResolvedValue(mockSessionResult);
 
       const results = await retentionService.runAllPolicies();
 
-      expect(results).toHaveLength(4);
+      expect(results).toHaveLength(5);
       expect(results[0].entity).toBe("authChallenges");
       expect(results[0].deletedCount).toBe(5);
       expect(results[1].entity).toBe("chatMessages");
@@ -305,11 +357,11 @@ describe("RetentionService", () => {
       expect(results[2].deletedCount).toBe(75);
       expect(results[3].entity).toBe("idempotencyKeys");
       expect(results[3].deletedCount).toBe(0);
-      expect(results[3].entity).toBe("idempotencyKeys");
-      expect(results[3].deletedCount).toBe(0);
+      expect(results[4].entity).toBe("multiplayerSessions");
+      expect(results[4].deletedCount).toBe(4);
       
       expect(logger.info).toHaveBeenCalledWith(
-        expect.stringContaining("180 total records deleted"),
+        expect.stringContaining("184 total records deleted"),
       );
     });
 
@@ -330,6 +382,7 @@ describe("RetentionService", () => {
         RETENTION_AUTH_CHALLENGES_ENABLED: "false",
         RETENTION_CHAT_MESSAGES_ENABLED: "false",
         RETENTION_AUDIT_LOGS_ENABLED: "false",
+        RETENTION_MULTIPLAYER_SESSIONS_ENABLED: "false",
       };
 
       // Need to reload service with new env
@@ -338,10 +391,11 @@ describe("RetentionService", () => {
 
       const results = await testRetentionService.runAllPolicies();
 
-      expect(results).toHaveLength(4);
+      expect(results).toHaveLength(5);
       expect(results[0].deletedCount).toBe(0);
       expect(results[1].deletedCount).toBe(0);
       expect(results[2].deletedCount).toBe(0);
+      expect(results[4].deletedCount).toBe(0);
 
       process.env = originalEnv;
     });
@@ -352,6 +406,7 @@ describe("RetentionService", () => {
       jest.spyOn(prisma.authChallenge, "count").mockResolvedValue(10);
       jest.spyOn(prisma.message, "count").mockResolvedValue(250);
       jest.spyOn(prisma.auditLog, "count").mockResolvedValue(75);
+      jest.spyOn(prisma.multiplayerSession, "count").mockResolvedValue(8);
 
       const preview = await retentionService.getDeletionPreview();
 
@@ -361,24 +416,29 @@ describe("RetentionService", () => {
       expect(preview.chatMessages.cutoffDate).toBeInstanceOf(Date);
       expect(preview.auditLogs.count).toBe(75);
       expect(preview.auditLogs.cutoffDate).toBeInstanceOf(Date);
+      expect(preview.multiplayerSessions.count).toBe(8);
+      expect(preview.multiplayerSessions.cutoffDate).toBeInstanceOf(Date);
       
       // Verify cutoff dates are in the past
       const now = new Date();
       expect(preview.authChallenges.cutoffDate.getTime()).toBeLessThan(now.getTime());
       expect(preview.chatMessages.cutoffDate.getTime()).toBeLessThan(now.getTime());
       expect(preview.auditLogs.cutoffDate.getTime()).toBeLessThan(now.getTime());
+      expect(preview.multiplayerSessions.cutoffDate.getTime()).toBeLessThan(now.getTime());
     });
 
     it("should handle zero counts", async () => {
       jest.spyOn(prisma.authChallenge, "count").mockResolvedValue(0);
       jest.spyOn(prisma.message, "count").mockResolvedValue(0);
       jest.spyOn(prisma.auditLog, "count").mockResolvedValue(0);
+      jest.spyOn(prisma.multiplayerSession, "count").mockResolvedValue(0);
 
       const preview = await retentionService.getDeletionPreview();
 
       expect(preview.authChallenges.count).toBe(0);
       expect(preview.chatMessages.count).toBe(0);
       expect(preview.auditLogs.count).toBe(0);
+      expect(preview.multiplayerSessions.count).toBe(0);
     });
 
     it("should throw error on database failure", async () => {
@@ -442,6 +502,7 @@ describe("RetentionService", () => {
       jest.spyOn(prisma.authChallenge, "deleteMany").mockResolvedValue({ count: 5 });
       jest.spyOn(prisma.message, "deleteMany").mockResolvedValue({ count: 100 });
       jest.spyOn(prisma.auditLog, "deleteMany").mockResolvedValue({ count: 75 });
+      jest.spyOn(prisma.multiplayerSession, "deleteMany").mockResolvedValue({ count: 0 });
 
       await retentionService.runAllPolicies();
 

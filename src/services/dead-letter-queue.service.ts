@@ -28,6 +28,12 @@ const MAX_ERROR_LEN = 1000;
  */
 export const DEFAULT_MAX_ATTEMPTS = 5;
 
+export function getDlqResolvedRetentionDays(): number {
+  const raw = process.env.DLQ_RESOLVED_RETENTION_DAYS;
+  const n = raw ? parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 7;
+}
+
 export interface RecordFailureInput {
   channel: DispatchChannel;
   eventName?: string | null;
@@ -302,7 +308,7 @@ class DeadLetterQueueService {
    * Delete `RESOLVED` rows older than `daysOld` so the table doesn't grow
    * forever. Mirrors the cleanup pattern used by `notification.service`.
    */
-  async cleanupResolved(daysOld: number = 7): Promise<number> {
+  async cleanupResolved(daysOld: number = getDlqResolvedRetentionDays()): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - daysOld);
     const result = await prisma.failedDispatch.deleteMany({
@@ -311,6 +317,9 @@ class DeadLetterQueueService {
         resolvedAt: { lt: cutoff },
       },
     });
+    if (result.count > 0) {
+      logger.info(`DLQ cleanup: deleted ${result.count} resolved dispatch(es) older than ${daysOld} day(s)`);
+    }
     return result.count;
   }
 }

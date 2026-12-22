@@ -17,6 +17,7 @@ services:
   # ── Hackathon Demo ──────────────────────────────────────────────────────
   # Runs dist/server.js (src/server.ts → src/app.ts) with mock-data support.
   # No PostgreSQL migrations required — DATA_MODE=mock uses in-process data.
+  # Verify deploys with: SMOKE_PROFILE=hackathon node scripts/smoke-test.js <url>
   - type: web
     name: xelma-backend-hackathon
     env: node
@@ -25,7 +26,7 @@ services:
     nodeVersion: "22"
     buildCommand: npm ci && npm run build
     startCommand: npm run start:hackathon
-    healthCheckPath: /api/health
+    healthCheckPath: /api/live
     envVars:
       - key: NODE_ENV
         value: production
@@ -63,7 +64,7 @@ services:
     nodeVersion: "22"
     buildCommand: npm ci && npm run build && npx prisma generate && npx prisma migrate deploy
     startCommand: npm start
-    healthCheckPath: /health
+    healthCheckPath: /health/ready
     envVars:
       - key: NODE_ENV
         value: production
@@ -75,6 +76,10 @@ services:
         sync: false
       - key: JWT_EXPIRY
         value: 7d
+      # Prometheus scrape auth for GET /metrics. Set a strong secret and point
+      # Prometheus at https://<service>/metrics with Authorization: Bearer <token>.
+      - key: METRICS_SCRAPE_TOKEN
+        sync: false
       - key: CLIENT_URL
         sync: false
       - key: XELMA_API_KEY

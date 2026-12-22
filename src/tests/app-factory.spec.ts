@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, afterEach } from "@jest/globals";
+import request from "supertest";
 
 jest.mock("../services/stellar.service", () => ({
   isValidStellarAddress: (address: string) =>
@@ -68,10 +69,18 @@ describe("app factory", () => {
       expect(features.predictions).toBe(false);
       expect(features.education).toBe(false);
       expect(features.adminRoutes).toBe(false);
+      expect(features.corsDiagnostics).toBe(false);
       expect(features.errorCatalog).toBe(false);
       expect(features.versionedAlias).toBe(false);
       expect(features.platformStats).toBe(true);
       expect(features.globalApiRateLimit).toBe(true);
+    });
+
+    it("enables corsDiagnostics in hackathon mode via override", () => {
+      const features = resolveFeatures("hackathon", { corsDiagnostics: true });
+
+      expect(features.corsDiagnostics).toBe(true);
+      expect(features.adminRoutes).toBe(false);
     });
 
     it("lets an explicit override win over the mode default", () => {
@@ -102,8 +111,17 @@ describe("app factory", () => {
       );
 
       expect(routes.has("GET /api/admin/metrics/rate-limits")).toBe(false);
-      expect(routes.has("GET /api/admin/cors-diagnostics")).toBe(false);
+      // corsDiagnostics is independently gated; it may still be mounted.
       expect(routes.has("GET /api/admin/dead-letter")).toBe(false);
+    });
+
+    it("mounts cors-diagnostics independently when corsDiagnostics flag is on", () => {
+      const routes = pathsOf(
+        createApp({ mode: "full", features: { adminRoutes: false, corsDiagnostics: true } }),
+      );
+
+      expect(routes.has("GET /api/admin/cors-diagnostics")).toBe(true);
+      expect(routes.has("GET /api/admin/metrics/rate-limits")).toBe(false);
     });
 
     it("omits prediction routes when predictions is off", () => {
@@ -206,6 +224,43 @@ describe("app factory", () => {
     ])("serves %s from both entrypoints", (route) => {
       expect(full.has(route)).toBe(true);
       expect(hackathon.has(route)).toBe(true);
+    });
+  });
+
+  describe("ENABLE_GLOBAL_API_RATE_LIMIT in full mode (#1122)", () => {
+    const originalFlag = process.env.ENABLE_GLOBAL_API_RATE_LIMIT;
+
+    afterEach(() => {
+      if (originalFlag === undefined) {
+        delete process.env.ENABLE_GLOBAL_API_RATE_LIMIT;
+      } else {
+        process.env.ENABLE_GLOBAL_API_RATE_LIMIT = originalFlag;
+      }
+    });
+
+    it("enables globalApiRateLimit in full mode when ENABLE_GLOBAL_API_RATE_LIMIT=true", () => {
+      process.env.ENABLE_GLOBAL_API_RATE_LIMIT = "true";
+      expect(resolveFeatures("full").globalApiRateLimit).toBe(true);
+      // Explicit override still wins
+      expect(resolveFeatures("full", { globalApiRateLimit: false }).globalApiRateLimit).toBe(false);
+    });
+
+    it("returns 429 on unauthenticated flood of /api when ENABLE_GLOBAL_API_RATE_LIMIT=true", async () => {
+      process.env.ENABLE_GLOBAL_API_RATE_LIMIT = "true";
+      const app = createApp({ mode: "full" });
+
+      // Default apiRateLimiter allows 100 requests per window; send 105 from a distinct IP
+      let hit429 = false;
+      for (let i = 0; i < 105; i++) {
+        const res = await request(app)
+          .get("/api/errors")
+          .set("X-Forwarded-For", "198.51.100.42");
+        if (res.status === 429) {
+          hit429 = true;
+          break;
+        }
+      }
+      expect(hit429).toBe(true);
     });
   });
 });

@@ -6,6 +6,7 @@ import { generateToken } from '../utils/jwt.util';
 import { UserRole } from '@prisma/client';
 
 const mockJoinTournament = jest.fn();
+const mockCreateTournament = jest.fn();
 const mockUserFindUnique = jest.fn();
 
 jest.mock('../lib/prisma', () => ({
@@ -17,12 +18,20 @@ jest.mock('../lib/prisma', () => ({
   },
 }));
 
-jest.mock('../services/tournament.service', () => ({
-  __esModule: true,
-  default: {
-    joinTournament: (...args: any[]) => mockJoinTournament(...args),
-  },
-}));
+// The service is mocked, but the read endpoints are backed by the real mock
+// seed data — so the mock delegates listing/detail to the actual service.
+jest.mock('../services/tournament.service', () => {
+  const actual = jest.requireActual('../services/tournament.service');
+  return {
+    __esModule: true,
+    default: {
+      joinTournament: (...args: any[]) => mockJoinTournament(...args),
+      createTournament: (...args: any[]) => mockCreateTournament(...args),
+      listTournaments: (...args: any[]) => actual.default.listTournaments(...args),
+      getMockById: (...args: any[]) => actual.default.getMockById(...args),
+    },
+  };
+});
 
 jest.mock('../middleware/rateLimiter.middleware', () => ({
   challengeRateLimiter: (_req: any, _res: any, next: any) => next(),
@@ -110,6 +119,70 @@ describe('Tournaments Routes (Issue #412)', () => {
     });
   });
 
+  describe('POST /api/tournaments', () => {
+    const validPayload = {
+      name: 'Weekend Cup',
+      description: 'A test tournament',
+      mode: 'UP_DOWN',
+      entryFee: '10.5',
+      prizePool: '100.00000000',
+      maxParticipants: 10,
+      startTime: '2026-06-25T10:00:00Z',
+      endTime: '2026-06-26T10:00:00Z',
+      rounds: 5,
+    };
+
+    beforeEach(() => {
+      mockCreateTournament.mockResolvedValue({ id: 't-new', ...validPayload });
+    });
+
+    it('requires authentication', async () => {
+      const res = await request(app).post('/api/tournaments').send(validPayload);
+
+      expect(res.status).toBe(401);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-decimal entryFee with 400', async () => {
+      for (const badEntryFee of ['abc', '-5', '1.123456789', 10]) {
+        const res = await request(app)
+          .post('/api/tournaments')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ ...validPayload, entryFee: badEntryFee });
+
+        expect(res.status).toBe(400);
+      }
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-decimal prizePool with 400', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...validPayload, prizePool: 'not-a-number' });
+
+      expect(res.status).toBe(400);
+      expect(mockCreateTournament).not.toHaveBeenCalled();
+    });
+
+    it('accepts valid decimal monetary strings', async () => {
+      const res = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${token}`)
+        .send(validPayload);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(mockCreateTournament).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entryFee: '10.5',
+          prizePool: '100.00000000',
+          name: 'Weekend Cup',
+        }),
+      );
+    });
+  });
+
   describe('POST /api/tournaments/:id/join', () => {
     it('requires authentication', async () => {
       const res = await request(app).post('/api/tournaments/t-001/join');
@@ -119,7 +192,10 @@ describe('Tournaments Routes (Issue #412)', () => {
     });
 
     it('joins successfully and returns updated participant count', async () => {
-      mockJoinTournament.mockResolvedValueOnce({ currentParticipants: 68 });
+      mockJoinTournament.mockResolvedValueOnce({
+        currentParticipants: 68,
+        status: 'CONFIRMED',
+      });
 
       const res = await request(app)
         .post('/api/tournaments/t-001/join')
@@ -127,8 +203,32 @@ describe('Tournaments Routes (Issue #412)', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(res.body.data).toEqual({ tournamentId: 't-001', currentParticipants: 68 });
+      expect(res.body.data).toEqual({
+        tournamentId: 't-001',
+        currentParticipants: 68,
+        status: 'CONFIRMED',
+      });
       expect(mockJoinTournament).toHaveBeenCalledWith(userId, 't-001');
+    });
+
+    it('reports the waitlist position when the tournament is full', async () => {
+      mockJoinTournament.mockResolvedValueOnce({
+        currentParticipants: 68,
+        status: 'WAITLISTED',
+        waitlistPosition: 3,
+      });
+
+      const res = await request(app)
+        .post('/api/tournaments/t-001/join')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({
+        tournamentId: 't-001',
+        currentParticipants: 68,
+        status: 'WAITLISTED',
+        waitlistPosition: 3,
+      });
     });
 
     it('propagates a 404 when the service reports tournament not found', async () => {
@@ -142,9 +242,9 @@ describe('Tournaments Routes (Issue #412)', () => {
       expect(res.status).toBe(404);
     });
 
-    it('propagates a 409 when the tournament is full', async () => {
+    it('propagates a 409 when the user already joined', async () => {
       const { ConflictError } = require('../utils/errors');
-      mockJoinTournament.mockRejectedValueOnce(new ConflictError('Tournament is full'));
+      mockJoinTournament.mockRejectedValueOnce(new ConflictError('Already joined this tournament'));
 
       const res = await request(app)
         .post('/api/tournaments/t-001/join')
@@ -153,9 +253,11 @@ describe('Tournaments Routes (Issue #412)', () => {
       expect(res.status).toBe(409);
     });
 
-    it('propagates a 409 when the user already joined', async () => {
+    it('propagates a 409 when the user is already on the waitlist', async () => {
       const { ConflictError } = require('../utils/errors');
-      mockJoinTournament.mockRejectedValueOnce(new ConflictError('Already joined this tournament'));
+      mockJoinTournament.mockRejectedValueOnce(
+        new ConflictError('Already on the tournament waitlist'),
+      );
 
       const res = await request(app)
         .post('/api/tournaments/t-001/join')

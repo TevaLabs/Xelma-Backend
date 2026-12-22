@@ -48,6 +48,12 @@ export const ROUTE_AUTH_REGISTRY: RouteAuthEntry[] = [
   { method: "POST", path: "/api/rounds/:id/simulate", auth: RouteAuthLevel.ADMIN, notes: "QA-only; gated by ENABLE_SIMULATION (403 when off, even outside production)" },
   { method: "POST", path: "/api/rounds/:id/resolve", auth: RouteAuthLevel.ORACLE },
 
+  // Round-scoped bets (JWT required — wallet bound from token, same
+  // BetService execution path as /api/bets/*)
+  { method: "POST", path: "/api/rounds/:id/bet", auth: RouteAuthLevel.AUTHENTICATED },
+  { method: "POST", path: "/api/rounds/hackathon/up-down/:id/bet", auth: RouteAuthLevel.AUTHENTICATED },
+  { method: "POST", path: "/api/rounds/hackathon/precision/:id/bet", auth: RouteAuthLevel.AUTHENTICATED },
+
   // Bets (JWT required — wallet bound from token)
   { method: "POST", path: "/api/bets/up-down", auth: RouteAuthLevel.AUTHENTICATED },
   { method: "POST", path: "/api/bets/precision", auth: RouteAuthLevel.AUTHENTICATED },
@@ -83,6 +89,9 @@ export const ROUTE_AUTH_REGISTRY: RouteAuthEntry[] = [
   // Admin
   { method: "GET", path: "/api/admin/metrics/rate-limits", auth: RouteAuthLevel.ADMIN },
   { method: "POST", path: "/api/admin/metrics/rate-limits/clear", auth: RouteAuthLevel.ADMIN },
+  { method: "GET", path: "/api/admin/metrics/metrics", auth: RouteAuthLevel.ADMIN, notes: "Prometheus scrape; admin JWT or METRICS_SCRAPE_TOKEN" },
+  { method: "GET", path: "/api/admin/metrics/payout-reconciliation", auth: RouteAuthLevel.ADMIN },
+  { method: "GET", path: "/api/admin/metrics/rate-limit-summary", auth: RouteAuthLevel.ADMIN },
   { method: "GET", path: "/api/admin/cors-diagnostics", auth: RouteAuthLevel.ADMIN },
    { method: "GET", path: "/api/admin/dead-letter", auth: RouteAuthLevel.ADMIN },
    { method: "POST", path: "/api/admin/dead-letter/retry-all", auth: RouteAuthLevel.ADMIN },
@@ -95,6 +104,8 @@ export const ROUTE_AUTH_REGISTRY: RouteAuthEntry[] = [
   { method: "GET", path: "/api/errors", auth: RouteAuthLevel.PUBLIC },
   { method: "GET", path: "/metrics", auth: RouteAuthLevel.PUBLIC },
   { method: "GET", path: "/health", auth: RouteAuthLevel.PUBLIC },
+  { method: "GET", path: "/health/live", auth: RouteAuthLevel.PUBLIC },
+  { method: "GET", path: "/health/ready", auth: RouteAuthLevel.PUBLIC },
   { method: "GET", path: "/", auth: RouteAuthLevel.PUBLIC },
 ];
 

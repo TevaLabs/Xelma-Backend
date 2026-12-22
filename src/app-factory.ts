@@ -23,6 +23,7 @@ import express, {
   Router,
 } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import swaggerUi from 'swagger-ui-express';
 
 import authRoutes from './routes/auth.routes';
@@ -39,6 +40,7 @@ import errorsRoutes from './routes/errors.routes';
 import corsDiagnosticsRoutes from './routes/admin-cors-diagnostics.routes';
 import deadLetterRoutes from './routes/admin-dead-letter.routes';
 import betAuditRoutes from './routes/admin-bet-audit.routes';
+import runtimeFlagsRoutes from './routes/admin-runtime-flags.routes';
 import healthRoutes from './routes/health';
 import statsRoutes from './routes/stats';
 import indexRoutes from './routes/index';
@@ -67,6 +69,7 @@ import { swaggerSpec } from './docs/openapi';
 import { hackathonSwaggerSpec } from './docs/hackathon-openapi';
 import config from './config';
 import logger from './utils/logger';
+import { noStoreHeaders } from './utils/http-cache';
 
 export type AppMode = 'full' | 'hackathon';
 
@@ -84,10 +87,14 @@ export interface AppFeatures {
   predictions: boolean;
   /** Education guides and tips. `/api/education/*` */
   education: boolean;
+  /** Contextual education tip endpoint. `/api/education/tip` */
+  educationTips: boolean;
   /** Machine-readable error catalog. `/api/errors` */
   errorCatalog: boolean;
   /** Admin surfaces: metrics, CORS diagnostics, dead-letter queue, bet audit. */
   adminRoutes: boolean;
+  /** CORS diagnostics only — mounted independently behind ENABLE_CORS_DIAGNOSTICS. */
+  corsDiagnostics: boolean;
   /** Mirror every `/api/*` route under `/api/v1/*`. */
   versionedAlias: boolean;
   /** Emit Deprecation/Sunset headers on unversioned `/api/*` paths. */
@@ -129,8 +136,10 @@ const FULL_FEATURES: AppFeatures = {
   auth: true,
   predictions: true,
   education: true,
+  educationTips: process.env.ENABLE_EDUCATION_TIPS?.toLowerCase() === 'true',
   errorCatalog: true,
   adminRoutes: true,
+  corsDiagnostics: true,
   versionedAlias: true,
   deprecationHeaders: true,
   globalApiRateLimit: false,
@@ -152,8 +161,10 @@ const HACKATHON_FEATURES: AppFeatures = {
   auth: true,
   predictions: false,
   education: false,
+  educationTips: false,
   errorCatalog: false,
   adminRoutes: false,
+  corsDiagnostics: Boolean(process.env.ENABLE_CORS_DIAGNOSTICS),
   versionedAlias: false,
   deprecationHeaders: false,
   globalApiRateLimit: true,
@@ -178,6 +189,17 @@ export function resolveFeatures(
       resolved.multiplayerSocial && config.app.enableMultiplayerSocial;
   }
 
+  // ENABLE_GLOBAL_API_RATE_LIMIT opts full mode into the global /api
+  // read/write limiters (Issue #1122). Default remains false for backward
+  // compatibility; an explicit override still wins.
+  if (
+    mode === 'full' &&
+    overrides.globalApiRateLimit === undefined &&
+    process.env.ENABLE_GLOBAL_API_RATE_LIMIT?.toLowerCase() === 'true'
+  ) {
+    resolved.globalApiRateLimit = true;
+  }
+
   return resolved;
 }
 
@@ -187,9 +209,29 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
   // Permissions-Policy that helmet's defaults do not set (Issue #414/#480).
   app.use(securityHeadersMiddleware);
 
-  app.use(express.json());
+  // gzip/deflate for compressible bodies (JSON, text) above the default 1 kb
+  // threshold, negotiated via Accept-Encoding (#699). Registered before any
+  // route so every response passes through it; already-encoded and
+  // non-compressible content types are skipped by the middleware's default
+  // filter. Socket.IO attaches to the HTTP server directly and never reaches
+  // this stack.
+  app.use(compression());
+
+  // Assign a request ID before parsers can reject a request.
+  app.use(requestIdMiddleware);
+
+  const jsonLimit = process.env.JSON_BODY_LIMIT || '16kb';
+  const urlencodedLimit = process.env.URLENCODED_BODY_LIMIT || '32kb';
+  const chatLimit = process.env.CHAT_BODY_LIMIT || jsonLimit;
+  const predictionsLimit = process.env.PREDICTIONS_BODY_LIMIT || jsonLimit;
+
+  // Dedicated request body size limits for chat and predictions routes (#891)
+  app.use(['/api/chat', '/api/v1/chat'], express.json({ limit: chatLimit }));
+  app.use(['/api/predictions', '/api/v1/predictions'], express.json({ limit: predictionsLimit }));
+
+  app.use(express.json({ limit: jsonLimit }));
   if (mode === 'full') {
-    app.use(express.urlencoded({ extended: true }));
+    app.use(express.urlencoded({ extended: true, limit: urlencodedLimit }));
   }
 
   app.use(
@@ -201,8 +243,6 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
     }),
   );
 
-  // Correlation ID first, so everything downstream can log it.
-  app.use(requestIdMiddleware);
   app.use(metricsMiddleware);
   // Both modes log the same shape (method, path, status, durationMs,
   // requestId) on response finish — see src/middleware/httpLogger.middleware.ts
@@ -231,18 +271,27 @@ function mountApiRoutes(
   features: AppFeatures,
 ): void {
   if (features.auth) {
-    target.use('/auth', authRoutes);
+    target.use('/auth', noStoreHeaders, authRoutes);
   }
 
   target.use('/user', userRoutes);
   target.use('/rounds', roundsRoutes);
-  target.use('/bets', betsRoutes);
+  target.use('/bets', noStoreHeaders, betsRoutes);
 
   if (features.predictions) {
-    target.use('/predictions', predictionsRoutes);
+    target.use('/predictions', noStoreHeaders, predictionsRoutes);
   }
   if (features.education) {
-    target.use('/education', educationRoutes);
+    if (features.educationTips) {
+      target.use('/education', educationRoutes);
+    } else {
+      target.use('/education', (req, res, next) => {
+        if (req.path === '/tip') {
+          return res.status(404).json({ error: 'NotFoundError', message: 'Route not found' });
+        }
+        return educationRoutes(req, res, next);
+      });
+    }
   }
 
   target.use(
@@ -266,6 +315,12 @@ function mountApiRoutes(
     target.use('/admin/cors-diagnostics', corsDiagnosticsRoutes);
     target.use('/admin/dead-letter', deadLetterRoutes);
     target.use('/admin/bet-audit', betAuditRoutes);
+    target.use('/admin/runtime-flags', runtimeFlagsRoutes);
+  } else if (features.corsDiagnostics) {
+    // In hackathon mode, mount CORS diagnostics independently when
+    // ENABLE_CORS_DIAGNOSTICS is set. Auth/admin checks are still enforced
+    // by the route's own requireAdmin middleware.
+    target.use('/admin/cors-diagnostics', corsDiagnosticsRoutes);
   }
 
   if (features.errorCatalog) {
@@ -273,9 +328,10 @@ function mountApiRoutes(
   }
 
   // Multi-asset price ticker. Defines its own `/prices` path, so it mounts at
-  // the API root rather than under a prefix. The two modes serve different
-  // response shapes (raw snapshot vs. success envelope), so the router is
-  // mode-specific like rounds and leaderboard above.
+  // the API root rather than under a prefix. Both routers delegate to the same
+  // handler, so the `{ success, data }` envelope is identical across modes
+  // (#639); they stay separate only because each carries the OpenAPI
+  // description for its own spec.
   target.use('/', mode === 'full' ? pricesRoutes : indexRoutes);
 
   if (features.legacyPriceEndpoint) {
@@ -327,10 +383,14 @@ export function createApp(options: CreateAppOptions = {}): Application {
   }
 
   if (features.deprecationHeaders) {
+    const apiSunsetDate =
+      config.app?.apiSunsetDate ||
+      process.env.API_SUNSET_DATE ||
+      'Sat, 01 Jan 2027 00:00:00 GMT';
     app.use('/api', (req: Request, res: Response, next: NextFunction) => {
       if (!req.path.startsWith('/v1')) {
         res.setHeader('Deprecation', 'true');
-        res.setHeader('Sunset', 'Sat, 01 Jan 2027 00:00:00 GMT');
+        res.setHeader('Sunset', apiSunsetDate);
         res.setHeader('Link', `</api/v1${req.path}>; rel="successor-version"`);
       }
       next();
@@ -363,16 +423,11 @@ export function createApp(options: CreateAppOptions = {}): Application {
   }
 
   if (includeErrorHandlers) {
+    // Both modes use the shared error envelope. Hackathon keeps its legacy labels.
+    app.use(notFoundHandler);
     if (mode === 'full') {
-      // Forward unmatched routes into the error handler so 404s use the same
-      // response envelope as every other error.
-      app.use((req: Request, _res: Response, next: NextFunction) => {
-        const { NotFoundError } = require('./utils/errors');
-        next(new NotFoundError(`Route ${req.method} ${req.path} not found`));
-      });
       app.use(fullErrorHandler);
     } else {
-      app.use(notFoundHandler);
       app.use(hackathonErrorHandler);
     }
   }

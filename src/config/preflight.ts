@@ -22,6 +22,7 @@
 
 import { execSync } from 'child_process';
 import logger from '../utils/logger';
+import { resolveEnv, SOROBAN_ENV_ALIASES } from './env';
 export type RuntimeMode = 'hackathon' | 'full';
 export type SafetyProfile = 'production' | 'demo';
 
@@ -221,6 +222,44 @@ function checkProductionSafetyProfile(
   return errors;
 }
 
+function checkOnChainBetPrerequisites(
+  env: NodeJS.ProcessEnv,
+  mode: RuntimeMode,
+  safetyProfile: SafetyProfile,
+): string[] {
+  if (mode !== 'full') return [];
+  if (env.BET_STUB_MODE === 'true') return [];
+
+  const errors: string[] = [];
+
+  if (safetyProfile !== 'production') {
+    const adminSecret = env.SOROBAN_ADMIN_SECRET;
+    if (!adminSecret || adminSecret.trim().length === 0) {
+      errors.push(
+        `Missing required environment variable: SOROBAN_ADMIN_SECRET. ` +
+          `BET_STUB_MODE is false or unset, so bets are placed on-chain via Soroban. ` +
+          `Set SOROBAN_ADMIN_SECRET in .env.example or enable BET_STUB_MODE=true.`,
+      );
+    }
+  }
+
+  const contractId = resolveEnv(
+    env,
+    SOROBAN_ENV_ALIASES.contractId.canonical,
+    SOROBAN_ENV_ALIASES.contractId.aliases,
+  );
+  if (!contractId.value) {
+    errors.push(
+      `Missing required environment variable: SOROBAN_CONTRACT_ID. ` +
+        `BET_STUB_MODE is false or unset, so bets are placed on-chain via Soroban ` +
+        `and require a deployed contract id (alias: CONTRACT_ID). ` +
+        `Set SOROBAN_CONTRACT_ID in .env.example or enable BET_STUB_MODE=true.`,
+    );
+  }
+
+  return errors;
+}
+
 /**
  * Run all preflight checks against the supplied environment.
  * Does NOT call process.exit — callers decide what to do with the result.
@@ -238,6 +277,7 @@ export function runPreflightChecks(
     ...checkDatabaseUrl(env, mode),
     ...checkJwtSecretStrength(env, mode),
     ...checkProductionSafetyProfile(env, safetyProfile),
+    ...checkOnChainBetPrerequisites(env, mode, safetyProfile),
   ];
 
   const warnings: string[] = [...checkRedisIfConfigured(env)];

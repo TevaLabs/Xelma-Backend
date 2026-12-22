@@ -9,7 +9,7 @@
  * treat the deployment as broken — even when the process itself started fine.
  *
  * Endpoints verified (all public / no auth required):
- *   GET /health                  → { status: "healthy" | "degraded" }
+ *   GET /health (or HEALTHCHECK_PATH) → { status: "healthy" | "degraded" } or enveloped { data: { status } }
  *   GET /api/rounds/active       → 200 or 404 (both valid — no active round is OK)
  *   GET /api/price               → { asset, price_usd }
  *   GET /api/leaderboard         → array or { data: array }
@@ -27,10 +27,12 @@
  *
  * Options (env vars):
  *   SMOKE_BASE_URL      Base URL (overridden by argv[2] if provided)
+ *   SMOKE_PROFILE       "full" (default) or "hackathon" (uses /api/health, skips DB-backed checks)
  *   SMOKE_TIMEOUT_MS    Per-request timeout in ms  (default: 10000)
  *   SMOKE_RETRIES       Retry count for transient failures (default: 3)
  *   SMOKE_RETRY_DELAY   Delay between retries in ms (default: 3000)
- *   SMOKE_SOCKET        Set to "false" to skip the WebSocket check
+ *   SMOKE_SOCKET        Set to "false" to skip the WebSocket check (default: false in hackathon profile)
+ *   HEALTHCHECK_PATH    Health path (default: /health in full profile, /api/health in hackathon profile)
  */
 
 'use strict';
@@ -41,11 +43,25 @@ const url   = require('url');
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
-const BASE_URL     = (process.argv[2] || process.env.SMOKE_BASE_URL || '').replace(/\/$/, '');
-const TIMEOUT_MS   = Number(process.env.SMOKE_TIMEOUT_MS  ?? 10_000);
-const RETRIES      = Number(process.env.SMOKE_RETRIES     ?? 3);
-const RETRY_DELAY  = Number(process.env.SMOKE_RETRY_DELAY ?? 3_000);
-const SKIP_SOCKET  = (process.env.SMOKE_SOCKET ?? 'true') === 'false';
+const BASE_URL      = (process.argv[2] || process.env.SMOKE_BASE_URL || '').replace(/\/$/, '');
+const SMOKE_PROFILE = (process.env.SMOKE_PROFILE || 'full').toLowerCase();
+const TIMEOUT_MS    = Number(process.env.SMOKE_TIMEOUT_MS  ?? 10_000);
+const RETRIES       = Number(process.env.SMOKE_RETRIES     ?? 3);
+const RETRY_DELAY   = Number(process.env.SMOKE_RETRY_DELAY ?? 3_000);
+
+if (SMOKE_PROFILE !== 'full' && SMOKE_PROFILE !== 'hackathon') {
+  console.error('');
+  console.error(`  ERROR: Invalid SMOKE_PROFILE "${SMOKE_PROFILE}". Expected "full" or "hackathon".`);
+  console.error('');
+  process.exit(1);
+}
+
+const DEFAULT_HEALTH_PATH = SMOKE_PROFILE === 'hackathon' ? '/api/health' : '/health';
+const rawHealthPath = process.env.HEALTHCHECK_PATH || DEFAULT_HEALTH_PATH;
+const HEALTHCHECK_PATH = rawHealthPath.startsWith('/') ? rawHealthPath : `/${rawHealthPath}`;
+const SKIP_SOCKET = process.env.SMOKE_SOCKET !== undefined
+  ? process.env.SMOKE_SOCKET === 'false'
+  : SMOKE_PROFILE === 'hackathon';
 
 if (!BASE_URL) {
   console.error('');
@@ -132,21 +148,22 @@ async function withRetry(fn, label) {
  */
 
 async function checkHealth() {
-  const { status, body } = await get('/health');
+  const { status, body } = await get(HEALTHCHECK_PATH);
 
-  // Accept 200 (healthy) or 503 (degraded but responding).
-  // A 503 with a valid body means the server is up but a dependency is
-  // struggling — still better than a network error / deploy crash.
+  // Accept 200 (healthy/degraded) or 503 (unhealthy/degraded but responding).
+  // A 503 with a valid status payload means the server is up and reporting
+  // its dependency state accurately.
   const responding = status === 200 || status === 503;
-  const hasStatus  = body && typeof body.status === 'string';
+  const healthStatus = body?.status ?? body?.data?.status;
+  const hasStatus  = typeof healthStatus === 'string';
 
-  // Treat "degraded" as a warning rather than a hard failure so a transient
-  // DB blip does not permanently fail the pipeline.
-  const healthy    = status === 200 && body?.status === 'healthy';
-  const degraded   = status === 503 && hasStatus;
+  const unhealthy  = healthStatus === 'unhealthy';
+  const degraded   = (status === 503 || healthStatus === 'degraded' || unhealthy) && hasStatus;
+
+  const uptime = body?.uptime ?? body?.data?.uptime;
 
   return {
-    name:     'GET /health',
+    name:     `GET ${HEALTHCHECK_PATH}`,
     required: true,
     passed:   responding && hasStatus,
     warn:     degraded,
@@ -154,9 +171,11 @@ async function checkHealth() {
       ? `Unexpected HTTP ${status}`
       : !hasStatus
         ? 'Response body missing `status` field'
-        : degraded
-          ? `Service is degraded (status=${body.status}) — dependency issue`
-          : `status=${body.status}, uptime=${body.uptime?.toFixed(1)}s`,
+        : unhealthy
+          ? `Service is unhealthy (HTTP ${status}, status=${healthStatus}) — critical dependency issue`
+          : degraded
+            ? `Service is degraded (HTTP ${status}, status=${healthStatus}) — dependency issue`
+            : `status=${healthStatus}${uptime !== undefined ? `, uptime=${typeof uptime === 'number' ? uptime.toFixed(1) : uptime}s` : ''}`,
   };
 }
 
@@ -211,13 +230,39 @@ async function checkPrice() {
   };
 }
 
+async function checkPrices() {
+  const { status, body } = await get('/api/prices');
+
+  const ok = status === 200;
+  const payload = body?.data ?? body;
+  const hasPrices = ok && payload && typeof payload === 'object' && Object.keys(payload).length > 0;
+
+  return {
+    name:     'GET /api/prices',
+    required: true,
+    passed:   Boolean(hasPrices),
+    warn:     false,
+    detail:   !ok
+      ? `Unexpected HTTP ${status}`
+      : !hasPrices
+        ? 'Response missing price map'
+        : `assets=${Object.keys(payload).join(',')}`,
+  };
+}
+
 async function checkLeaderboard() {
   const { status, body } = await get('/api/leaderboard');
 
   const ok = status === 200;
-  // Accept either a plain array or a paginated { data: [...] } wrapper
+  // Accept a plain array, { data: [...] }, or sendSuccess({ leaderboard: [...] })
   const entries = ok
-    ? (Array.isArray(body) ? body : (Array.isArray(body?.data) ? body.data : null))
+    ? (Array.isArray(body)
+        ? body
+        : Array.isArray(body?.data)
+          ? body.data
+          : Array.isArray(body?.data?.leaderboard)
+            ? body.data.leaderboard
+            : null)
     : null;
   const hasEntries = entries !== null;
 
@@ -229,7 +274,7 @@ async function checkLeaderboard() {
     detail:   !ok
       ? `Unexpected HTTP ${status}`
       : !hasEntries
-        ? 'Response is not an array and has no `.data` array'
+        ? 'Response is not an array and has no `.data` or `.data.leaderboard` array'
         : `${entries.length} entries returned`,
   };
 }
@@ -306,16 +351,24 @@ async function runChecks() {
   console.log(bold('Xelma Backend — Deployment Smoke Test'));
   console.log(bold('======================================'));
   console.log(dim(`  Target:  ${BASE_URL}`));
+  console.log(dim(`  Profile: ${SMOKE_PROFILE}  |  Health: ${HEALTHCHECK_PATH}`));
   console.log(dim(`  Timeout: ${TIMEOUT_MS}ms  |  Retries: ${RETRIES}  |  Retry delay: ${RETRY_DELAY}ms`));
   console.log('');
 
-  const checkFns = [
-    { fn: checkHealth,       label: '/health' },
-    { fn: checkActiveRound,  label: '/api/rounds' },
-    { fn: checkPrice,        label: '/api/price' },
-    { fn: checkLeaderboard,  label: '/api/leaderboard' },
-    ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
-  ];
+  const checkFns = SMOKE_PROFILE === 'hackathon'
+    ? [
+        { fn: checkHealth,      label: HEALTHCHECK_PATH },
+        { fn: checkPrices,      label: '/api/prices' },
+        { fn: checkLeaderboard, label: '/api/leaderboard' },
+        ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
+      ]
+    : [
+        { fn: checkHealth,       label: HEALTHCHECK_PATH },
+        { fn: checkActiveRound,  label: '/api/rounds' },
+        { fn: checkPrice,        label: '/api/price' },
+        { fn: checkLeaderboard,  label: '/api/leaderboard' },
+        ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
+      ];
 
   const results = [];
 

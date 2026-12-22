@@ -170,6 +170,8 @@ The hackathon app and the production app share the same services, but the data b
 See [src/data/mockData.ts](src/data/mockData.ts) for the full in-memory seed data and fallback constants.
 
 > **Runtime modes reference:** For the complete flag matrix (DATA_MODE, BET_STUB_MODE, ROUNDS_MOCK_MODE), recommended combinations, and interaction diagrams, see **[docs/runtime-modes.md](docs/runtime-modes.md)**.
+>
+> **Stake cap:** `amount` on bets/predictions and `predictedPrice` on precision bets are limited by `MAX_STAKE` (XLM, default `1000000`) to 8 decimal places; over-max requests get a `400`. Retention TTLs for expired auth challenges and idempotency keys are documented there too.
 
 ---
 
@@ -422,9 +424,40 @@ The mapper in [src/utils/soroban-round.mapper.ts](src/utils/soroban-round.mapper
 
 #### **Tournaments (`/api/tournaments`)**
 
-- `GET /` - List tournaments. Query: `?mode=UP_DOWN|LEGENDS`, `?status=UPCOMING|ACTIVE|COMPLETED|CANCELLED`, `limit`, `offset` (mode and status may be combined). Response: `{ success, data, pagination: { limit, offset, total } }`
+Tournaments run through a **saga lifecycle** (`create → join → lock → settle →
+payout`), fully validated in the service layer (`services/tournament.service.ts`)
+against a single transition graph (`types/tournament.types.ts`). Out-of-order
+requests (e.g. locking a COMPLETED tournament) return a structured `409
+TOURNAMENT_INVALID_STATE` rather than mutating state.
+
+- `GET /` - List tournaments. Query: `?mode=UP_DOWN|LEGENDS`, `?status=UPCOMING|ACTIVE|COMPLETED|CANCELLED`, `limit`, `offset` (mode and status may be combined, case-insensitive). Response: `{ success, data, pagination: { limit, offset, total } }`
+- `POST /` - [Auth] `createTournament` starts the saga at `UPCOMING`
 - `GET /:id` - Get tournament detail by id
-- `POST /:id/join` - [Auth] Join a tournament
+- `POST /:id/join` - [Auth] Join a tournament (atomic, race-safe capacity enforcement)
+- `POST /:id/lock` - [Auth] Lock the roster `UPCOMING → ACTIVE`
+- `POST /:id/settle` - [Auth] Settle `ACTIVE → COMPLETED` and pay winners
+- `POST /:id/cancel` - [Auth] Cancel `UPCOMING/ACTIVE → CANCELLED`
+
+##### **Tournament waitlist**
+
+When a tournament is at capacity, `POST /api/tournaments/:id/join` no longer
+rejects the request: the user is queued on a persistent waitlist
+(`TournamentWaitlist`) and the response reports the new status.
+
+- `POST /:id/join` response: `{ success, data: { currentParticipants, status, waitlistPosition? } }`
+  where `status` is `CONFIRMED` (seat held) or `WAITLISTED` (queued). When
+  `status` is `WAITLISTED`, `waitlistPosition` is the 1-based rank among the
+  users still waiting; it is omitted for `CONFIRMED` joins.
+- Duplicate requests are rejected with `409 CONFLICT`: `Already joined this
+  tournament` or `Already on the tournament waitlist`.
+- Queue order is a monotonic ticket allocated under the tournament row lock, so
+  concurrent joins never produce gaps, duplicates, or a different order than
+  the one the tickets were handed out in. The API `waitlistPosition` is
+  recomputed from the live `WAITING` rows, so a user who leaves the queue
+  immediately moves everyone behind them up by one.
+- A seat freed by a leaving participant is offered to the first `WAITING` entry
+  in ticket order. Terminal tournaments (`COMPLETED`/`CANCELLED`) never
+  promote from the waitlist.
 
 #### **Leaderboard (`/api/leaderboard`)**
 
@@ -433,7 +466,7 @@ The mapper in [src/utils/soroban-round.mapper.ts](src/utils/soroban-round.mapper
 #### **Education (`/api/education`)**
 
 - `GET /guides` - Get all educational guides grouped by category
-- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round
+- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round (`roundId` is optional and defaults to the last resolved round)
 
 #### **Chat (`/api/chat`)**
 
@@ -456,7 +489,7 @@ The mapper in [src/utils/soroban-round.mapper.ts](src/utils/soroban-round.mapper
 - `GET /health` - Detailed health check (uptime, status)
 - `GET /metrics` - Prometheus metrics for HTTP, schedulers, oracle, predictions, WebSocket, rate limits, and DB pool settings
 - `GET /api/price` - **Production only.** Current XLM/USD oracle price as a decimal string (`price_usd`) with staleness / provider info. **Not** an alias of `/api/prices`.
-- `GET /api/prices` - Multi-asset BTC / ETH / XLM ticker (CoinGecko, 30 s cache). Production returns the raw object; the hackathon app wraps it in `{ success, data }`. **Not** an alias of `/api/price`.
+- `GET /api/prices` - Multi-asset BTC / ETH / XLM ticker (CoinGecko, 30 s cache). Both apps return the same `{ success, data }` envelope (and `503 { success: false, error }` when no price data is available). **Not** an alias of `/api/price`.
 - `GET /api-docs` - Swagger UI documentation
 - `GET /api-docs.json` - OpenAPI specification
 
@@ -488,6 +521,7 @@ The mapper in [src/utils/soroban-round.mapper.ts](src/utils/soroban-round.mapper
 - Authenticated bets (`POST /api/bets/up-down`, `POST /api/bets/precision`): **5 requests/minute per IP**
 - Auth, chat, admin round creation, and oracle resolve endpoints have tailored policies
 - Rate-limit hits are recorded for the admin metrics dashboard (`GET /api/admin/metrics/rate-limits`)
+- **Multi-instance:** when `REDIS_URL` is set, every limiter stores its counters in a shared Redis store so throttles hold across replicas (Issue #520). Each limiter gets its own key prefix (`xelma:rl:<limiter>:`); when Redis is unreachable the default policy falls back to a per-process window (see `RATE_LIMIT_REDIS_FAIL_OPEN`). With no `REDIS_URL` configured the limiters use express-rate-limit's in-process store, so local single-node development is unchanged. See [docs/multi-instance-deployment.md](docs/multi-instance-deployment.md).
 
 #### **Route Authorization Registry (`src/security/route-auth.registry.ts`)**
 
@@ -510,6 +544,25 @@ The application uses **PostgreSQL** via **Prisma ORM**. Key models:
 - **Transaction**: Balance change history (bonus, win, loss, etc.)
 - **AuthChallenge**: Wallet signature challenges for authentication
 - **AuditLog**: Security audit trail for authentication and authorization events
+
+#### **UserStats Projection & Rebuild**
+
+`UserStats` is a *materialized projection* of the prediction history: every settled prediction bumps its counters by one (`updateUserStatsForRound` in `src/services/leaderboard.service.ts`). Incremental maintenance drifts — a retried round resolution counts twice, a crash between the prediction write and the stats write loses a count, a backfill never reaches the projection. The counters still look plausible, so nothing in the request path can detect it.
+
+The rebuild recomputes the projection from the prediction history and compares it with the stored rows. Both the incremental writer and the rebuild share one implementation of the "was this prediction correct?" rule ([src/utils/prediction-outcome.util.ts](src/utils/prediction-outcome.util.ts)), so they cannot disagree about what the projection *should* contain.
+
+```bash
+# Dry run (default): report the drift, write nothing. Exits 1 when drift is found.
+npm run db:rebuild:user-stats
+
+# Scope the run to a single user
+npm run db:rebuild:user-stats -- --user <userId>
+
+# Apply: rewrite the drifted rows
+npm run db:rebuild:user-stats:apply
+```
+
+The rebuild lives in `src/services/stats.service.ts` (`rebuildUserStats`); `scripts/rebuild-user-stats.ts` is only the command-line wrapper.
 
 ---
 
@@ -581,41 +634,201 @@ This installs all dependencies including `@tevalabs/xelma-bindings`.
 
 ### 3. One-Command Local Infra (Docker Compose)
 
-For contributors running **full backend mode** with PostgreSQL and Redis, use Docker Compose:
+For contributors running the **full backend stack** with PostgreSQL and Redis, use either command:
 
 ```bash
 cp .env.docker.example .env
 # Edit .env and set JWT_SECRET at minimum
 
+# Standard full stack startup:
 docker compose up --build
+
+# Or explicitly specifying the full profile (starts the identical stack):
+docker compose --profile full up --build
 ```
 
-| Service          | Port   | Health check                       |
-| ---------------- | ------ | ---------------------------------- |
-| API              | `3000` | `GET http://localhost:3000/health` |
-| PostgreSQL       | `5432` | `pg_isready -U xelma -d xelma`     |
-| Redis            | `6379` | `redis-cli ping`                   |
+Both commands start the unprofiled core stack:
+
+```text
+API + PostgreSQL + Redis
+```
+
+| Service          | Port   | Health check                                  | Mode            |
+| ---------------- | ------ | --------------------------------------------- | --------------- |
+| API              | `3000` | `GET http://localhost:3000/health`             | Full (default)  |
+| PostgreSQL       | `5432` | `pg_isready -U xelma -d xelma`                | —               |
+| Redis            | `6379` | `redis-cli ping`                               | —               |
 
 The API container runs `prisma migrate deploy` on startup before booting the server.
-Redis is part of the default stack (used by the Socket.IO adapter and the
-distributed idempotency locks described below); the API service waits for it
-to be healthy before starting.
+**Redis is required** for the normal full stack: it backs the distributed idempotency locks (`withDistributedIdempotencyLock`) and multi-instance Socket.IO adapter.
 
-To run the **hackathon mode** (no database required, mock data only):
+#### Overriding `DATABASE_URL` (External / Host PostgreSQL)
+
+By default, the API container connects to the bundled `postgres` service via:
+
+```text
+DATABASE_URL=postgresql://xelma:xelma@postgres:5432/xelma
+```
+
+You can point the API container to an external database by setting `DATABASE_URL` in your `.env` file or environment:
 
 ```bash
-docker compose --profile hackathon up
+DATABASE_URL=postgresql://user:pass@host.docker.internal:5432/my_db docker compose up --build
 ```
+
+> [!NOTE]
+> `docker-compose.yml` configures `extra_hosts: ["host.docker.internal:host-gateway"]` so Linux containers can reach the host.
+> Setting `DATABASE_URL` does **not** stop Compose from starting the bundled `postgres` container because the `api` service still declares `depends_on: postgres`. If you want to run purely against an external database without starting the bundled Postgres, start Redis and API independently:
+> ```bash
+> docker compose up -d redis
+> DATABASE_URL=postgresql://user:pass@host.docker.internal:5432/my_db docker compose up --no-deps api
+> ```
+
+#### Docker entrypoint modes
+
+The container entrypoint reads `API_MODE` to select which compiled binary to start:
+
+| `API_MODE`    | Binary started       | Default port | Health probe path    | Use when                                    |
+| ------------- | -------------------- | ------------ | -------------------- | ------------------------------------------- |
+| _(unset)_     | `dist/index.js`     | `3000`       | `GET /health/live`   | Full production backend (default)           |
+| `hackathon`   | `dist/server.js`    | `3001`       | `GET /api/live`      | Demo / hackathon — mock data, no DB needed  |
+
+The Dockerfile selects the liveness path and default port using `API_MODE`.
+Set `HEALTHCHECK_PATH` to override the path. Full mode runs Prisma migrations
+before startup when `DATABASE_URL` is set. Mock and hackathon modes skip
+migrations by default. Set `RUN_MIGRATIONS=false` to disable migrations explicitly:
+
+```bash
+# Full mode (default)
+docker build -t xelma-api .
+docker run -p 3000:3000 --env-file .env xelma-api
+
+# Hackathon mode
+docker run -p 3001:3001 --env-file .env.hackathon.example -e API_MODE=hackathon xelma-api
+```
+
+To run the **hackathon mode** via Docker Compose (no database required, in-memory store + mock data):
+
+```bash
+docker compose --profile hackathon up hackathon
+```
+
+The hackathon service maps port `3001` and probes `/api/live`. The full
+Compose service probes `/health/ready`, which returns HTTP 503 when its
+PostgreSQL dependency is unavailable. `GET /health` also returns HTTP 503 when
+the overall status is `unhealthy` (and optionally when `degraded` if
+`HEALTH_DEGRADED_STATUS=503` is set).
+
+#### Vendored Soroban bindings in Docker builds
+
+`package.json` depends on `"@tevalabs/xelma-bindings": "file:vendor/xelma-bindings"`.
+Both the `deps` and production `runner` stages of `Dockerfile` copy `vendor/`
+before running `npm ci` so the local `file:` dependency resolves cleanly during
+`docker build` and `@tevalabs/xelma-bindings` is importable at runtime. Ensure
+`vendor/xelma-bindings/` is present before building (verify with
+`npm run check:bindings` or rebuild via `node scripts/install-bindings.js`).
 
 **Troubleshooting Docker setup**
 
-| Symptom                       | Fix                                                                                                  |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `api` exits immediately       | Ensure `.env` exists and `JWT_SECRET` is set                                                         |
-| `Can't reach database server` | Wait for `postgres` health check to pass; confirm `DATABASE_URL` uses host `postgres` inside Compose |
-| Port `3000` already in use    | Change `PORT` in `.env` and map `3001:3001` (or similar) in `docker-compose.yml`                     |
-| Migrations fail on first boot | Run `docker compose logs api`; verify Postgres is healthy with `docker compose ps`                   |
+| Symptom                       | Fix                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `api` exits immediately       | Ensure `.env` exists and `JWT_SECRET` is set                                                               |
+| `Can't reach database server` | Wait for `postgres` health check to pass; confirm `DATABASE_URL` uses host `postgres` inside Compose       |
+| Port `3000` already in use    | Change `PORT` in `.env` and map `3001:3001` (or similar) in `docker-compose.yml`                           |
+| Migrations fail on first boot | Run `docker compose logs api`; verify Postgres is healthy with `docker compose ps`                         |
 | Redis connection warnings     | Confirm Redis is healthy (`docker compose ps`) and `REDIS_URL` points at `redis://redis:6379` inside Compose |
+| Container reports unhealthy   | Verify `HEALTHCHECK_PATH` matches the mode (`/health/live` for full, `/api/live` for hackathon); check `docker inspect <container>` |
+
+---
+
+## Prediction Cross-System Safety Architecture
+
+### The Problem
+
+In previous versions, `sorobanService.placeBet()` was executed **inside** a `prisma.$transaction()`. When wrapped with retry logic, a retryable database failure (such as a serialization conflict `P2034`) after a successful on-chain transaction would cause the entire transaction to retry, invoking `placeBet` a second time and **double-staking the user on chain**.
+
+### The 3-Phase State Machine
+
+To eliminate cross-system divergence, UP_DOWN prediction placement is split into 3 phases:
+
+```text
+[ Phase 1: DB Reservation ]
+  - Deduct virtual balance atomically
+  - Create Prediction row (chainStatus: PENDING)
+  - Increment poolUp / poolDown
+  - Commit short Prisma transaction (NO Soroban call)
+            │
+            ▼
+[ Phase 2: Soroban Submission ]
+  - placeBet(walletAddress, amount, side) outside DB transaction
+  - Exactly ONE chain attempt (no automatic timeout resend)
+            │
+      ┌─────┴─────────────────┐
+      │ Success               │ Timeout / Failure
+      ▼                       ▼
+[ Phase 3A: Finalize ]    [ Phase 3B: Handle Failure ]
+  - chainStatus: CONFIRMED  - Definite rejection:
+  - Store txHash              atomic compensation -> chainStatus: FAILED
+  - Emit outbox events      - Ambiguous timeout:
+  - Invalidate caches         chainStatus: SUBMITTED -> left for reconciler
+```
+
+### Chain Status Lifecycle
+
+| Status | Meaning | Can Participate in Settlement? |
+| --- | --- | --- |
+| `NOT_REQUIRED` | LEGENDS mode (DB-only, no on-chain contract) | **Yes** |
+| `PENDING` | Balance reserved, chain submission in progress | **No** |
+| `SUBMITTED` | Chain call sent; awaiting confirmation or ambiguous timeout | **No** |
+| `CONFIRMED` | Verified on-chain via txHash or `getUserPosition` | **Yes** |
+| `FAILED` | Definitively rejected and refunded via compensation | **No** |
+| `NEEDS_MANUAL_REVIEW` | Ambiguous beyond max age; requires operator intervention | **No** |
+
+### Key Safety Guarantees
+
+1. **No double-staking on DB retry**: `placeBet` is executed outside the Prisma transaction. A DB finalization failure retries only the DB update, never the chain call.
+2. **No automatic resend after timeout**: Mutating `placeBet` uses `retries: 1`. An ambiguous timeout is never automatically resent because the first attempt may have reached the network.
+3. **No premature refunds**: An ambiguous timeout leaves the prediction in `SUBMITTED`/`PENDING`. It is never immediately refunded because doing so would create an unbacked chain-only stake if the transaction succeeds.
+4. **Idempotent compensation**: `compensatePrediction` checks `compensatedAt === null` atomically, guaranteeing that balance refunds and pool decrements execute exactly once.
+5. **Settlement isolation**: All downstream consumers (`resolution.service`, `round.service`, `stats.service`, `leaderboard.service`) filter by `chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] }`. Unconfirmed, pending, or failed rows never receive payouts, alter pools, or affect user stats.
+6. **Unique constraint row reuse**: Because `@@unique([roundId, userId])` prevents inserting multiple rows per round, a refunded `FAILED` prediction row is reused if the user retries.
+
+### Operator Runbook & Troubleshooting
+
+#### Finding Stuck Predictions
+
+```sql
+-- List predictions needing manual review:
+SELECT id, "roundId", "userId", "chainStatus", "chainFailureReason", "createdAt"
+FROM "Prediction"
+WHERE "chainStatus" = 'NEEDS_MANUAL_REVIEW';
+
+-- List predictions stuck in PENDING or SUBMITTED for over 10 minutes:
+SELECT id, "roundId", "userId", "chainStatus", "txHash", "createdAt"
+FROM "Prediction"
+WHERE "chainStatus" IN ('PENDING', 'SUBMITTED')
+  AND "createdAt" < NOW() - INTERVAL '10 minutes';
+```
+
+#### Manually Resolving a Stuck Prediction
+
+If on-chain verification confirms the transaction never reached the chain:
+
+```sql
+-- Safely compensate and mark failed (reversing balance):
+-- Use the compensation API or call predictionService.compensatePrediction(id)
+```
+
+If on-chain verification confirms the transaction succeeded:
+
+```sql
+-- Confirm the prediction:
+UPDATE "Prediction"
+SET "chainStatus" = 'CONFIRMED', "chainConfirmedAt" = NOW()
+WHERE id = '<prediction-id>' AND "chainStatus" = 'NEEDS_MANUAL_REVIEW';
+```
+
+---
 
 ---
 
@@ -705,6 +918,34 @@ round IDs, socket IDs, request bodies, and secrets.
 For ready-to-use Prometheus alert rules covering oracle freshness, Soroban RPC,
 and circuit-breaker health, see the [Prometheus alerts cookbook](docs/prometheus-alerts-cookbook.md).
 
+**Scrape auth (Issue #636)**: `GET /metrics` is not anonymously readable in
+production. Set `METRICS_SCRAPE_TOKEN` (or the legacy alias
+`METRICS_BEARER_TOKEN`) and configure your Prometheus job to send it as a
+bearer token:
+
+```yaml
+scrape_configs:
+  - job_name: xelma-backend
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials: <METRICS_SCRAPE_TOKEN value>
+    static_configs:
+      - targets: ["your-host:3000"]
+```
+
+Without a token set, the endpoint allows anonymous scrape only when
+`NODE_ENV != production` (local dev/demo convenience); in production it falls
+back to requiring an Admin JWT, so the endpoint is never anonymously exposed.
+An Admin JWT also works in any environment: `Authorization: Bearer <admin JWT>`.
+
+**Render / private-network wiring**: on Render, keep the service private to
+your Prometheus (private service / same network) and set `METRICS_SCRAPE_TOKEN`
+as a secret env var (`render.yaml` declares it as `sync: false`). Point the
+scraper at `https://<service>/metrics` with the bearer token above. If you
+cannot use a private network, the token gate is the defense that prevents
+unauthenticated public scrapes.
+
 > **Running more than one replica?** Cron jobs elect a single leader per tick
 > via Redis. Every replica must share one `REDIS_URL`, or round creation and
 > oracle resolution will run on all of them at once. See
@@ -729,7 +970,8 @@ Core application metrics include:
 | `oracle_resolve_blocked_total`         | `reason`                         | Resolve attempts blocked by oracle safety guards (`stale_price`, `invalid_price`) |
 | `scheduler_runs_total`                 | `job`, `outcome`                 | Scheduler executions                                                              |
 | `scheduler_items_processed_total`      | `job`, `outcome`                 | Items processed by scheduler jobs                                                 |
-| `distributed_lock_acquisitions_total`  | `lock`, `outcome`                | Scheduler leader election: `acquired`, `denied`, `unavailable`, `unlocked`         |
+| `distributed_lock_acquisitions_total`  | `lock`, `outcome`                | Scheduler leader election: `acquired`, `denied`, `unavailable`, `unlocked`, `error` |
+| `distributed_lock_failures_total`      | `lock`, `reason`                 | Failed acquisitions: `held`, `redis_unavailable`, `error`                         |
 | `distributed_lock_renewals_total`      | `lock`, `outcome`                | Lock heartbeat renewals: `renewed`, `stolen`, `expired`, `error`                   |
 | `distributed_lock_lost_total`          | `lock`, `reason`                 | Locks lost mid-job: `stolen`, `expired`, `redis_error`, `max_hold_exceeded`        |
 | `distributed_locks_held`               | `lock`                           | Locks currently held by this instance                                             |
@@ -737,6 +979,7 @@ Core application metrics include:
 | `socket_connections_active`            | none                             | Current Socket.IO connections                                                     |
 | `websocket_emits_total`                | `event`, `outcome`               | WebSocket dispatch attempts                                                       |
 | `websocket_connection_events_total`    | `event`, `authenticated`         | Socket connect/disconnect events                                                  |
+| `rate_limit_store_fallbacks_total`     | `limiter`                        | Requests counted by the per-process fallback because the Redis rate-limit store was unreachable (Issue #520) |
 
 ### 3. Set Up Database
 
@@ -749,6 +992,12 @@ npm run prisma:migrate
 
 # (Optional) Seed database with sample data
 npm run db:seed
+```
+
+The seed also creates demo `ADMIN` and `ORACLE` users for local role-based access testing, next to the regular demo user. To sign in as them you need the secret keys, so point the seed at wallets you control (the placeholders it uses otherwise cannot sign a login challenge). Re-running the seed re-applies the roles:
+
+```bash
+SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
 ```
 
 #### Migration story (one schema, one command)
@@ -898,6 +1147,28 @@ The backend provides auto-generated **OpenAPI/Swagger** documentation.
 
 - **Swagger UI**: [http://localhost:3000/api-docs](http://localhost:3000/api-docs)
 - **OpenAPI JSON**: [http://localhost:3000/api-docs.json](http://localhost:3000/api-docs.json)
+
+#### Keeping the Postman collection in sync
+
+The committed `docs/postman-collection.json` is a generated artifact derived from
+the OpenAPI spec. To keep it from silently drifting out of step with the API you
+actually ship, the collection is regenerated and drift-checked from npm scripts:
+
+```bash
+npm run build          # compile TS (the OpenAPI generator lives in dist/)
+npm run docs:generate  # regenerates docs/openapi.json + docs/postman-collection.json
+```
+
+After any route/JSDoc change, run `npm run docs:generate` and commit the refreshed
+collection. CI runs `npm run docs:verify`, which fails if the committed collection
+no longer matches the current spec (a folder, request, HTTP method, or URL was
+added, removed, or changed). `npm run check:postman` runs only that drift check.
+
+> **Why this exists:** Postman collections are large, mostly-boilerplate JSON, so
+drift is easy to miss by eye. A regenerated-and-committed artifact means consumers
+of `docs/postman-collection.json` always see the same request/response contracts
+the OpenAPI spec declares, and any change to the API surface fails the CI gate
+until the collection is refreshed.
 
 ### Monetary field contract (breaking)
 
@@ -1254,7 +1525,7 @@ socket.on("bet:accepted", (data) => {
 });
 ```
 
-## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract.
+## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract and [`docs/socket-events.json`](docs/socket-events.json) for the machine-readable server-to-client event catalog (`npm run check:socket-catalog`).
 
 ## Testing
 
@@ -1404,22 +1675,29 @@ At minimum, migration PRs should include:
 | `npm run dev`                   | Start the **production** development server (`src/index.ts`) with hot-reload — use this for all feature work                                                                                                          |
 | `npm run dev:hackathon`         | Start the hackathon demo server (`src/server.ts`) — mock data only, no database required                                                                                                                              |
 | `npm run build`                 | Compile TypeScript to JavaScript                                                                                                                                                                                      |
+| `npm run lint`                  | Typecheck with `tsc --noEmit`                                                                                                                                                                                         |
+| `npm run lint:eslint`           | Run ESLint static analysis over `src/**/*.ts` (also runs in CI)                                                                                                                                                       |
 | `npm test`                      | Run Jest test suite                                                                                                                                                                                                   |
 | `npm run test:coverage`         | Run Jest with coverage reporting and thresholds                                                                                                                                                                       |
 | `npm run test:unit:coverage`    | Run unit tests with coverage reporting and thresholds                                                                                                                                                                 |
 | `npm run test:watch`            | Run tests in watch mode                                                                                                                                                                                               |
 | `npm run test:load`             | Run load baselines plus overload 429/503 backpressure checks                                                                                                                                                          |
-| `npm run ci`                    | Run lint, build, unit coverage, and integration tests                                                                                                                                                                 |
+| `npm run ci`                    | Run typecheck, ESLint, build, unit coverage, and integration tests                                                                                                                                                    |
 | `npm run prisma:generate`       | Generate Prisma client                                                                                                                                                                                                |
 | `npm run prisma:migrate`        | Run database migrations                                                                                                                                                                                               |
 | `npm run db:seed:mock`          | Seed database with mock data                                                                                                                                                                                          |
+| `npm run db:rebuild:user-stats` | Dry-run the `UserStats` rebuild: report drift between the stored projection and the prediction history, write nothing (exit code 1 on drift)                 |
+| `npm run db:rebuild:user-stats:apply` | Apply the `UserStats` rebuild: rewrite the drifted projection rows from the prediction history                                                                                                                  |
 | `node dist/index.js`            | Run production full backend (Prisma, Soroban, schedulers, WebSocket); use this command in production Render profile                                                                                                   |
 | `npm run prisma:migrate`        | Create/apply a Prisma dev migration for the core schema                                                                                                                                                               |
 | `npm run prisma:migrate:deploy` | Apply committed Prisma migrations without creating new ones                                                                                                                                                           |
 | `npm run db:migrate`            | Apply all committed Prisma migrations                                                                                                                                                                                  |
 | `npm run db:prepare`            | Generate the Prisma client, then run `db:migrate` (the one-command DB setup used by CI and deploys)                                                                                                                   |
 | `npm run docs:openapi`          | Generate OpenAPI JSON spec to `docs/openapi.json`                                                                                                                                                                     |
-| `npm run docs:verify`           | Regenerate OpenAPI and verify required paths are documented (CI gate)                                                                                                                                                 |
+| `npm run docs:postman`          | Regenerate the Postman collection (`docs/postman-collection.json`) from `docs/openapi.json` (no server or DB needed)                                                                                                  |
+| `npm run docs:generate`         | Regenerate both `docs/openapi.json` and `docs/postman-collection.json` from the current source                                                                                                                        |
+| `npm run docs:verify`           | Regenerate OpenAPI, verify required paths are documented, and check the Postman collection for drift (CI gate)                                                                                                       |
+| `npm run check:postman`         | Run only the Postman ↔ OpenAPI drift check                                                                                                                                                                            |
 | `npm run scorecard`             | Run the production-readiness scorecard                                                                                                                                                                                |
 | `npm run pr:publish`            | Push the fork branch and open/update a PR as **your** git/GitHub user, stripping Cursor co-author trailers                                                                                                            |
 
@@ -1432,6 +1710,17 @@ node scripts/publish-pr.js --fix-existing
 ```
 
 Or: `npm run pr:publish --fix-existing` / `npm run pr:publish --title="..." --issue=500` (equals-form flags). The script rewrites HEAD with `git commit-tree` (so Cursor cannot re-inject the trailer), force-with-lease pushes the `fork` remote, and creates or updates the upstream PR.
+
+### Linting
+
+Two checks run on every pull request: `npm run lint` (the TypeScript typecheck) and `npm run lint:eslint` (static analysis via ESLint). To see and auto-fix what ESLint reports locally:
+
+```bash
+npm run lint:eslint          # list violations (file:line and rule name)
+npm run lint:eslint -- --fix # apply safe automatic fixes
+```
+
+The rule set lives in `.eslintrc.cjs`. Rules that had pre-existing violations when ESLint was introduced are explicitly baselined off there, with comments explaining why; tighten them one at a time as those files are touched. Do not disable a rule just to silence a new violation without noting it in the PR.
 
 ---
 
@@ -1804,13 +2093,13 @@ The server starts on `http://localhost:3001` (or the `PORT` in `.env`). See the 
 | `PORT`                      | `3001`                                                                        | Server listen port                                                         |
 | `DATABASE_URL`              | `postgresql://xelma:xelma@localhost:5432/xelma`                               | PostgreSQL connection                                                      |
 | `JWT_SECRET`                | `my-secret-key`                                                               | Signs JWT tokens (app refuses to start without it)                         |
-| `DATA_MODE`                 | `mock`                                                                        | Hackathon service data mode (set to `mock` to query Drizzle schema tables) |
+| `DATA_MODE`                 | `mock`                                                                        | Hackathon service data mode (set to `mock` to use mock data; tables are Prisma-managed) |
 | `ENABLE_MULTIPLAYER_SOCIAL` | `true`                                                                        | Feature flag to enable/disable chat and notifications routes               |
 | `COINGECKO_API_URL`         | `https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd` | Price oracle source                                                        |
 | `SOROBAN_RPC_URL`           | `https://soroban-testnet.stellar.org`                                         | Soroban RPC (alias: `STELLAR_RPC_URL`)                                     |
 | `SOROBAN_CONTRACT_ID`       | _(your deployed contract)_                                                    | Soroban prediction market contract (alias: `CONTRACT_ID`)                  |
 
-> **Note**: For the Hackathon MVP, the backend is fully migrated from in-memory arrays to PostgreSQL via Drizzle ORM for durable persistence of users, rounds, and bets. No in-memory stores are used.
+> **Note**: For the Hackathon MVP, the backend uses PostgreSQL via **Prisma ORM** for durable persistence of users, rounds, and bets, including the legacy `hackathon_*` tables. See [docs/architecture.md](docs/architecture.md#orm-ownership--where-do-i-put-a-new-table) for the ORM ownership decision table.
 
 ### 3. Hackathon Endpoint Curl Examples
 

@@ -9,17 +9,19 @@ if [ "$DATA_MODE" = "live" ] || [ "$SOROBAN_ENABLED" = "true" ] || [ "$BET_STUB_
   fi
 fi
 
-echo "Running Prisma generate..."
-npx prisma generate
-
-if [ "$RUN_MIGRATIONS" != "false" ]; then
+# Mock and hackathon containers can start without PostgreSQL.
+if [ "${RUN_MIGRATIONS:-}" = "true" ] || {
+  [ "${RUN_MIGRATIONS:-}" != "false" ] &&
+  [ "${API_MODE:-}" != "hackathon" ] &&
+  [ "${DATA_MODE:-}" != "mock" ] &&
+  [ -n "${DATABASE_URL:-}" ]
+}; then
   echo "Applying database migrations..."
-  npx prisma migrate deploy || echo "Warning: Database migration failed or database unreachable; continuing startup"
+  npx prisma migrate deploy
 fi
 
 echo "Starting API server..."
-if [ "$API_MODE" = "hackathon" ]; then
+if [ "${API_MODE:-}" = "hackathon" ]; then
   exec node dist/server.js
-else
-  exec node dist/index.js
 fi
+exec node dist/index.js

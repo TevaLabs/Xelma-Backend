@@ -11,7 +11,7 @@ jest.mock('../lib/prisma', () => ({
 
 import simulationService from '../services/simulation.service';
 import { calculatePayout } from '../utils/payout.util';
-import { toDecimal, toNumber } from '../utils/decimal.util';
+import { decAdd, serializeMoney, toDecimal, ZERO_MONEY } from '../utils/decimal.util';
 
 function makeRound(overrides: Record<string, unknown> = {}) {
   return {
@@ -83,8 +83,12 @@ describe('SimulationService', () => {
       expect(result.winningSide).toBeNull();
       expect(result.predictions.every(p => p.won === null)).toBe(true);
 
-      const totalRefund = result.predictions.reduce((s, p) => s + p.payout, 0);
-      expect(totalRefund).toBe(100 + 200 + 150);
+      const totalRefund = result.predictions.reduce(
+        (s, p) => decAdd(s, toDecimal(p.payout)),
+        toDecimal(0),
+      );
+      expect(serializeMoney(totalRefund)).toBe('450.00000000');
+      expect(result.summary.totalPayout).toBe('450.00000000');
       expect(result.summary.refunded).toBe(3);
       expect(result.summary.winners).toBe(0);
       expect(result.summary.losers).toBe(0);
@@ -95,11 +99,12 @@ describe('SimulationService', () => {
       const result = simulationService.simulate(round, 55000);
       expect(result.winningSide).toBe('UP');
       expect(result.predictions.every(p => p.won === false)).toBe(true);
-      expect(result.predictions.every(p => p.payout === 0)).toBe(true);
+      expect(result.predictions.every(p => p.payout === ZERO_MONEY)).toBe(true);
+      expect(result.summary.totalPayout).toBe(ZERO_MONEY);
       expect(result.summary.losers).toBe(3);
     });
 
-    it('computes correct payout amounts for winners', () => {
+    it('computes correct payout amounts for winners as fixed-scale decimal strings', () => {
       const round = makeRound({ poolUp: 1000, poolDown: 500 });
       const result = simulationService.simulate(round, 55000);
 
@@ -107,7 +112,9 @@ describe('SimulationService', () => {
       const expectedPayout = calculatePayout(
         toDecimal(100), toDecimal(1000), toDecimal(500),
       );
-      expect(winner.payout).toBe(toNumber(expectedPayout));
+      expect(winner.payout).toBe(serializeMoney(expectedPayout));
+      expect(typeof winner.payout).toBe('string');
+      expect(winner.amount).toBe('100.00000000');
     });
 
     it('handles a single prediction on UP side winning', () => {
@@ -174,7 +181,7 @@ describe('SimulationService', () => {
       const result = simulationService.simulate(round, 25);
       expect(result.winningRange).toEqual({ min: 0, max: 50 });
       expect(result.predictions.every(p => p.won === false)).toBe(true);
-      expect(result.predictions.every(p => p.payout === 0)).toBe(true);
+      expect(result.predictions.every(p => p.payout === ZERO_MONEY)).toBe(true);
       expect(result.summary.losers).toBe(3);
     });
 
@@ -184,22 +191,22 @@ describe('SimulationService', () => {
       const expectedPayout = calculatePayout(
         toDecimal(200), toDecimal(300), toDecimal(700),
       );
-      expect(winner.payout).toBe(toNumber(expectedPayout));
+      expect(winner.payout).toBe(serializeMoney(expectedPayout));
     });
   });
 
   describe('round metadata in result', () => {
-    it('includes roundId, simulatedPrice, startPrice, and summary', () => {
+    it('includes roundId, simulatedPrice, startPrice, and summary as decimal strings', () => {
       const result = simulationService.simulate(makeRound(), 55000);
       expect(result.roundId).toBe('round-1');
-      expect(result.simulatedPrice).toBe(55000);
-      expect(result.startPrice).toBe(50000);
+      expect(result.simulatedPrice).toBe('55000.00000000');
+      expect(result.startPrice).toBe('50000.00000000');
       expect(result.summary).toEqual({
         totalPredictions: 3,
         winners: 2,
         losers: 1,
         refunded: 0,
-        totalPayout: expect.any(Number),
+        totalPayout: expect.stringMatching(/^\d+\.\d{8}$/),
       });
     });
 
@@ -210,38 +217,42 @@ describe('SimulationService', () => {
         winners: 0,
         losers: 0,
         refunded: 3,
-        totalPayout: 450,
+        totalPayout: '450.00000000',
       });
     });
   });
 
   describe('decimal precision safety', () => {
-    it('uses Decimal math for payout calculations', () => {
+    it('uses Decimal math for payout calculations and returns fixed-scale decimal strings', () => {
       const round = makeRound({
-        startPrice: 50000.12345678,
-        poolUp: 1000.0001,
-        poolDown: 0.00000001,
+        startPrice: '50000.12345678',
+        poolUp: '1000.00010000',
+        poolDown: '0.00000001',
         predictions: [
-          { side: 'UP', amount: 999.99999999 },
+          { side: 'UP', amount: '999.99999999' },
         ],
       });
-      const result = simulationService.simulate(round, 60000.12345678);
+      const result = simulationService.simulate(round, '60000.12345678');
       expect(result.winningSide).toBe('UP');
       expect(result.predictions[0].won).toBe(true);
-      expect(result.predictions[0].payout).toBeGreaterThan(0);
-      expect(Number.isFinite(result.predictions[0].payout)).toBe(true);
+      expect(result.predictions[0].payout).toMatch(/^\d+\.\d{8}$/);
+      expect(toDecimal(result.predictions[0].payout).gt(0)).toBe(true);
+      expect(result.simulatedPrice).toBe('60000.12345678');
+      expect(result.startPrice).toBe('50000.12345678');
     });
 
-    it('returns numeric values safe for JSON serialization', () => {
+    it('returns decimal string values safe for JSON serialization (#1129)', () => {
       const result = simulationService.simulate(
-        makeRound({ poolUp: 1 / 3, poolDown: 2 / 3 }),
+        makeRound({ poolUp: '0.33333333', poolDown: '0.66666667' }),
         60000,
       );
       const raw = JSON.stringify(result);
       const parsed = JSON.parse(raw);
-      expect(parsed.summary.totalPayout).toBeDefined();
-      expect(typeof parsed.summary.totalPayout).toBe('number');
-      expect(parsed.predictions.every((p: any) => typeof p.payout === 'number')).toBe(true);
+      expect(typeof parsed.simulatedPrice).toBe('string');
+      expect(typeof parsed.startPrice).toBe('string');
+      expect(typeof parsed.summary.totalPayout).toBe('string');
+      expect(parsed.predictions.every((p: any) => typeof p.payout === 'string')).toBe(true);
+      expect(parsed.predictions.every((p: any) => typeof p.amount === 'string')).toBe(true);
     });
   });
 

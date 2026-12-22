@@ -17,6 +17,7 @@ const notificationsQuerySchema = unifiedPaginationSchema.extend({
     .preprocess((v) => v === "true" || v === true, z.boolean())
     .optional()
     .default(false),
+  type: z.enum(["WIN", "LOSS", "ROUND_START", "BONUS_AVAILABLE", "ANNOUNCEMENT"]).optional(),
 });
 
 /**
@@ -38,6 +39,10 @@ const notificationsQuerySchema = unifiedPaginationSchema.extend({
  *     security:
  *       - bearerAuth: []
  *     parameters:
+ *       - in: query
+ *         name: type
+ *         schema: { type: string, enum: [WIN, LOSS, ROUND_START, BONUS_AVAILABLE, ANNOUNCEMENT] }
+ *         description: Only return notifications of this type
  *       - in: query
  *         name: limit
  *         schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
@@ -68,11 +73,12 @@ router.get(
   (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user.userId;
-      const { limit, offset, cursor, unreadOnly } = req.query as unknown as {
+      const { limit, offset, cursor, unreadOnly, type } = req.query as unknown as {
         limit: number;
         offset: number;
         cursor?: string;
         unreadOnly: boolean;
+        type?: "WIN" | "LOSS" | "ROUND_START" | "BONUS_AVAILABLE" | "ANNOUNCEMENT";
       };
 
       if (cursor) {
@@ -82,6 +88,7 @@ router.get(
           limit,
           cursor,
           unreadOnly,
+          type,
         );
         return res.json({
           success: true,
@@ -96,6 +103,7 @@ router.get(
         limit,
         offset,
         unreadOnly,
+        type,
       );
       return res.json({
         success: true,
@@ -203,6 +211,8 @@ router.patch(
   authenticateUser,
   (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
+      // Deliberately ignore any body userId. Tenant identity always comes from
+      // the verified JWT, preventing cross-user IDOR updates.
       const userId = req.user.userId;
       const count = await notificationService.markAllAsRead(userId);
       res.json({
@@ -244,7 +254,13 @@ router.delete("/:id", authenticateUser, (async (req: AuthenticatedRequest, res: 
 router.delete("/", authenticateUser, (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user.userId;
-    const count = await notificationService.deleteAllRead(userId);
+    const olderThanDays = req.query.olderThanDays === undefined
+      ? undefined
+      : Number(req.query.olderThanDays);
+    if (olderThanDays !== undefined && (!Number.isInteger(olderThanDays) || olderThanDays < 1 || olderThanDays > 3650)) {
+      return next(new Error("olderThanDays must be an integer between 1 and 3650"));
+    }
+    const count = await notificationService.deleteAllRead(userId, olderThanDays);
     res.json({
       success: true,
       message: `Deleted ${count} read notification(s)`,
