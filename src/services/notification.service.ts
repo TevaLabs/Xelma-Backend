@@ -193,9 +193,10 @@ class NotificationService {
     limit: number = 20,
     offset: number = 0,
     unreadOnly: boolean = false,
+    type?: CreateNotificationInput["type"],
   ): Promise<OffsetPage<NotificationDto>> {
     try {
-      const where = unreadOnly ? { userId, isRead: false } : { userId };
+      const where = { userId, ...(unreadOnly ? { isRead: false } : {}), ...(type ? { type } : {}) };
 
       const [rows, total] = await Promise.all([
         prisma.notification.findMany({
@@ -233,10 +234,11 @@ class NotificationService {
     limit: number = 20,
     cursor?: string,
     unreadOnly: boolean = false,
+    type?: CreateNotificationInput["type"],
   ): Promise<CursorPage<NotificationDto>> {
     try {
       const decoded = decodeCursor<{ createdAt: string; id: string }>(cursor);
-      const where = unreadOnly ? { userId, isRead: false } : { userId };
+      const where = { userId, ...(unreadOnly ? { isRead: false } : {}), ...(type ? { type } : {}) };
 
       const rows = await prisma.notification.findMany({
         where,
@@ -384,10 +386,11 @@ class NotificationService {
   /**
    * Delete all read notifications for a user
    */
-  async deleteAllRead(userId: string): Promise<number> {
+  async deleteAllRead(userId: string, olderThanDays?: number): Promise<number> {
     try {
+      const createdAt = olderThanDays === undefined ? undefined : new Date(Date.now() - olderThanDays * 86400000);
       const result = await prisma.notification.deleteMany({
-        where: { userId, isRead: true },
+        where: { userId, isRead: true, ...(createdAt ? { createdAt: { lt: createdAt } } : {}) },
       });
 
       logger.info(

@@ -87,6 +87,8 @@ export interface AppFeatures {
   predictions: boolean;
   /** Education guides and tips. `/api/education/*` */
   education: boolean;
+  /** Contextual education tip endpoint. `/api/education/tip` */
+  educationTips: boolean;
   /** Machine-readable error catalog. `/api/errors` */
   errorCatalog: boolean;
   /** Admin surfaces: metrics, CORS diagnostics, dead-letter queue, bet audit. */
@@ -134,6 +136,7 @@ const FULL_FEATURES: AppFeatures = {
   auth: true,
   predictions: true,
   education: true,
+  educationTips: process.env.ENABLE_EDUCATION_TIPS?.toLowerCase() === 'true',
   errorCatalog: true,
   adminRoutes: true,
   corsDiagnostics: true,
@@ -158,6 +161,7 @@ const HACKATHON_FEATURES: AppFeatures = {
   auth: true,
   predictions: false,
   education: false,
+  educationTips: false,
   errorCatalog: false,
   adminRoutes: false,
   corsDiagnostics: Boolean(process.env.ENABLE_CORS_DIAGNOSTICS),
@@ -278,7 +282,16 @@ function mountApiRoutes(
     target.use('/predictions', noStoreHeaders, predictionsRoutes);
   }
   if (features.education) {
-    target.use('/education', educationRoutes);
+    if (features.educationTips) {
+      target.use('/education', educationRoutes);
+    } else {
+      target.use('/education', (req, res, next) => {
+        if (req.path === '/tip') {
+          return res.status(404).json({ error: 'NotFoundError', message: 'Route not found' });
+        }
+        return educationRoutes(req, res, next);
+      });
+    }
   }
 
   target.use(
