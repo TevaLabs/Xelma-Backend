@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll, jest } from '@jest/globals';
+import request from 'supertest';
+import { UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import tournamentService from '../services/tournament.service';
+import tournamentService, { resetTournamentDataSource } from '../services/tournament.service';
+import { createApp } from '../app-factory';
+import { generateToken } from '../utils/jwt.util';
 
 const shouldRunDbTests =
   process.env.RUN_DB_TESTS === 'true' ||
@@ -282,4 +286,217 @@ describeDb('TournamentService - Concurrent Join Race Safety (Issue #410)', () =>
     const waitlist = await tournamentService.getWaitlist(tournament.id);
     expect(waitlist).toHaveLength(0);
   });
+
+  it('guards >= 10 concurrent duplicate joins for an open tournament (Issue #1174)', async () => {
+    tournament = await createTournament(5);
+    const [user] = await createUsers(1, 'DUP10_OPEN');
+    const initialEntryFee = tournament.entryFee.toString();
+    const initialPrizePool = tournament.prizePool.toString();
+    const initialBalance = user.virtualBalance.toString();
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        tournamentService.joinTournament(user.id, tournament.id, 'prisma'),
+      ),
+    );
+
+    const fulfilled = results.filter(
+      (r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled',
+    );
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+
+    expect(fulfilled).toHaveLength(1);
+    expect(fulfilled[0].value).toEqual({
+      currentParticipants: 1,
+      status: 'CONFIRMED',
+    });
+    expect(rejected).toHaveLength(9);
+    for (const r of rejected) {
+      expect(r.reason.constructor.name).toBe('ConflictError');
+      expect(r.reason.statusCode).toBe(409);
+      expect(r.reason.message).toBe('Already joined this tournament');
+    }
+
+    const [participantCount, activeWaitlistCount, updatedTournament, updatedUser] =
+      await Promise.all([
+        prisma.tournamentParticipant.count({
+          where: { tournamentId: tournament.id, userId: user.id },
+        }),
+        prisma.tournamentWaitlist.count({
+          where: { tournamentId: tournament.id, userId: user.id, status: 'WAITING' },
+        }),
+        prisma.tournament.findUnique({ where: { id: tournament.id } }),
+        prisma.user.findUnique({ where: { id: user.id } }),
+      ]);
+
+    expect(participantCount).toBe(1);
+    expect(activeWaitlistCount).toBe(0);
+    expect(updatedTournament!.currentParticipants).toBe(1);
+    expect(updatedTournament!.entryFee.toString()).toBe(initialEntryFee);
+    expect(updatedTournament!.prizePool.toString()).toBe(initialPrizePool);
+    expect(updatedUser!.virtualBalance.toString()).toBe(initialBalance);
+  });
+
+  it('guards >= 10 concurrent duplicate joins on a full tournament with one waitlist entry (Issue #1174)', async () => {
+    tournament = await createTournament(2);
+    const fillers = await createUsers(2, 'DUP10_FILL');
+    for (const filler of fillers) {
+      await tournamentService.joinTournament(filler.id, tournament.id, 'prisma');
+    }
+
+    const [waitlistUser] = await createUsers(1, 'DUP10_WAIT');
+    const initialEntryFee = tournament.entryFee.toString();
+    const initialPrizePool = tournament.prizePool.toString();
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        tournamentService.joinTournament(waitlistUser.id, tournament.id, 'prisma'),
+      ),
+    );
+
+    const fulfilled = results.filter(
+      (r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled',
+    );
+    const rejected = results.filter(
+      (r): r is PromiseRejectedResult => r.status === 'rejected',
+    );
+
+    expect(fulfilled).toHaveLength(1);
+    expect(fulfilled[0].value).toEqual({
+      currentParticipants: 2,
+      status: 'WAITLISTED',
+      waitlistPosition: 1,
+    });
+    expect(rejected).toHaveLength(9);
+    for (const r of rejected) {
+      expect(r.reason.constructor.name).toBe('ConflictError');
+      expect(r.reason.statusCode).toBe(409);
+      expect(r.reason.message).toBe('Already on the tournament waitlist');
+    }
+
+    const [userParticipantCount, waitlistCount, updatedTournament] =
+      await Promise.all([
+        prisma.tournamentParticipant.count({
+          where: { tournamentId: tournament.id, userId: waitlistUser.id },
+        }),
+        prisma.tournamentWaitlist.count({
+          where: { tournamentId: tournament.id, userId: waitlistUser.id, status: 'WAITING' },
+        }),
+        prisma.tournament.findUnique({ where: { id: tournament.id } }),
+      ]);
+
+    expect(userParticipantCount).toBe(0);
+    expect(waitlistCount).toBe(1);
+    expect(updatedTournament!.currentParticipants).toBe(2);
+    expect(updatedTournament!.entryFee.toString()).toBe(initialEntryFee);
+    expect(updatedTournament!.prizePool.toString()).toBe(initialPrizePool);
+  });
+
+  it('returns one 200 and nine 409 envelopes over HTTP for 10 concurrent POST /api/tournaments/:id/join requests (Issue #1174)', async () => {
+    const prevSource = process.env.TOURNAMENTS_SOURCE;
+    process.env.TOURNAMENTS_SOURCE = 'prisma';
+    resetTournamentDataSource();
+    try {
+      const app = createApp({ mode: 'full' });
+      tournament = await createTournament(5);
+      const [user] = await createUsers(1, 'HTTP10');
+      const token = generateToken(user.id, user.walletAddress, UserRole.USER);
+
+      const responses = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          request(app)
+            .post(`/api/tournaments/${tournament.id}/join`)
+            .set('Authorization', `Bearer ${token}`),
+        ),
+      );
+
+      const okResponses = responses.filter((r) => r.status === 200);
+      const conflictResponses = responses.filter((r) => r.status === 409);
+
+      expect(okResponses).toHaveLength(1);
+      expect(okResponses[0].body).toEqual({
+        success: true,
+        data: {
+          tournamentId: tournament.id,
+          currentParticipants: 1,
+          status: 'CONFIRMED',
+        },
+      });
+
+      expect(conflictResponses).toHaveLength(9);
+      for (const res of conflictResponses) {
+        expect(res.body).toMatchObject({
+          error: 'Already joined this tournament',
+          message: 'Already joined this tournament',
+          code: 'CONFLICT',
+          path: `/api/tournaments/${tournament.id}/join`,
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        });
+      }
+    } finally {
+      if (prevSource === undefined) {
+        delete process.env.TOURNAMENTS_SOURCE;
+      } else {
+        process.env.TOURNAMENTS_SOURCE = prevSource;
+      }
+    }
+  });
+
+  it('remains deterministic across 20 repeated 10-way concurrent duplicate join rounds (Issue #1174)', async () => {
+    const iterations = Number(process.env.TOURNAMENT_RACE_ITERATIONS ?? 20);
+
+    for (let run = 0; run < iterations; run++) {
+      const openTournament = await createTournament(3);
+      const [openUser] = await createUsers(1, `REP_OPEN_${run}`);
+
+      const openResults = await Promise.allSettled(
+        Array.from({ length: 10 }, () =>
+          tournamentService.joinTournament(openUser.id, openTournament.id, 'prisma'),
+        ),
+      );
+
+      expect(openResults.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(openResults.filter((r) => r.status === 'rejected')).toHaveLength(9);
+      expect(
+        await prisma.tournamentParticipant.count({
+          where: { tournamentId: openTournament.id, userId: openUser.id },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.tournamentWaitlist.count({
+          where: { tournamentId: openTournament.id, userId: openUser.id, status: 'WAITING' },
+        }),
+      ).toBe(0);
+      expect(
+        (await prisma.tournament.findUnique({ where: { id: openTournament.id } }))!
+          .currentParticipants,
+      ).toBe(1);
+
+      const fullTournament = await createTournament(1);
+      const [filler, waitUser] = await createUsers(2, `REP_FULL_${run}`);
+      await tournamentService.joinTournament(filler.id, fullTournament.id, 'prisma');
+
+      const fullResults = await Promise.allSettled(
+        Array.from({ length: 10 }, () =>
+          tournamentService.joinTournament(waitUser.id, fullTournament.id, 'prisma'),
+        ),
+      );
+
+      expect(fullResults.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(fullResults.filter((r) => r.status === 'rejected')).toHaveLength(9);
+      expect(
+        await prisma.tournamentParticipant.count({
+          where: { tournamentId: fullTournament.id, userId: waitUser.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.tournamentWaitlist.count({
+          where: { tournamentId: fullTournament.id, userId: waitUser.id, status: 'WAITING' },
+        }),
+      ).toBe(1);
+    }
+  }, 60_000);
 });

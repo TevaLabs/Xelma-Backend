@@ -251,6 +251,14 @@ describe('Tournaments Routes (Issue #412)', () => {
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        error: expect.any(String),
+        message: 'Already joined this tournament',
+        code: 'CONFLICT',
+        path: '/api/tournaments/t-001/join',
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+      });
     });
 
     it('propagates a 409 when the user is already on the waitlist', async () => {
@@ -264,6 +272,14 @@ describe('Tournaments Routes (Issue #412)', () => {
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        error: expect.any(String),
+        message: 'Already on the tournament waitlist',
+        code: 'CONFLICT',
+        path: '/api/tournaments/t-001/join',
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+      });
     });
 
     it('propagates a 400 when the tournament is cancelled', async () => {

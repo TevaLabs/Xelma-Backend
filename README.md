@@ -444,12 +444,51 @@ When a tournament is at capacity, `POST /api/tournaments/:id/join` no longer
 rejects the request: the user is queued on a persistent waitlist
 (`TournamentWaitlist`) and the response reports the new status.
 
-- `POST /:id/join` response: `{ success, data: { currentParticipants, status, waitlistPosition? } }`
+- `POST /:id/join` response (`200 OK`): `{ success: true, data: { tournamentId, currentParticipants, status, waitlistPosition? } }`
   where `status` is `CONFIRMED` (seat held) or `WAITLISTED` (queued). When
   `status` is `WAITLISTED`, `waitlistPosition` is the 1-based rank among the
   users still waiting; it is omitted for `CONFIRMED` joins.
-- Duplicate requests are rejected with `409 CONFLICT`: `Already joined this
-  tournament` or `Already on the tournament waitlist`.
+
+  ```json
+  // 200 OK (CONFIRMED)
+  {
+    "success": true,
+    "data": {
+      "tournamentId": "t-002",
+      "currentParticipants": 13,
+      "status": "CONFIRMED"
+    }
+  }
+
+  // 200 OK (WAITLISTED — tournament full)
+  {
+    "success": true,
+    "data": {
+      "tournamentId": "t-002",
+      "currentParticipants": 50,
+      "status": "WAITLISTED",
+      "waitlistPosition": 2
+    }
+  }
+  ```
+
+- Duplicate requests (whether already confirmed, already actively waitlisted,
+  or hitting the DB unique constraint `P2002`) are rejected with `409 Conflict`
+  using the standard error envelope (`code: "CONFLICT"`):
+
+  ```json
+  {
+    "error": "Already joined this tournament",
+    "message": "Already joined this tournament",
+    "code": "CONFLICT",
+    "path": "/api/tournaments/t-002/join",
+    "requestId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "timestamp": "2026-06-25T10:00:00.000Z"
+  }
+  ```
+
+  When already waiting on the waitlist, `error` / `message` is
+  `"Already on the tournament waitlist"`.
 - Queue order is a monotonic ticket allocated under the tournament row lock, so
   concurrent joins never produce gaps, duplicates, or a different order than
   the one the tickets were handed out in. The API `waitlistPosition` is

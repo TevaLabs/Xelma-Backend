@@ -266,13 +266,115 @@ router.post(
 );
 
 /**
- * POST /api/tournaments/:id/join
- * Join a tournament (authenticated).
- *
- * A full tournament no longer rejects the join: the user is queued on the
- * waitlist and the response says so (`status: "WAITLISTED"` plus the queue
- * position), which keeps the queue deterministic and lets the client show
- * "you are #2 in line" instead of a dead-end 409.
+ * @openapi
+ * /api/tournaments/{id}/join:
+ *   post:
+ *     tags: [tournaments]
+ *     summary: Join a tournament or enter its waitlist
+ *     description: |
+ *       Joins the authenticated user to an open tournament (`UPCOMING` or `ACTIVE`)
+ *       inside a row-locked (`FOR UPDATE`) database transaction. If the tournament is
+ *       at capacity, the user is queued deterministically on the persistent waitlist
+ *       (`status: "WAITLISTED"` with 1-based `waitlistPosition`). Duplicate join attempts
+ *       from confirmed or actively waitlisted users return `409 Conflict`.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Tournament ID
+ *     responses:
+ *       200:
+ *         description: Join confirmed or user added to waitlist
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   required: [tournamentId, currentParticipants, status]
+ *                   properties:
+ *                     tournamentId:
+ *                       type: string
+ *                       example: t-002
+ *                     currentParticipants:
+ *                       type: integer
+ *                       example: 13
+ *                     status:
+ *                       type: string
+ *                       enum: [CONFIRMED, WAITLISTED]
+ *                     waitlistPosition:
+ *                       type: integer
+ *                       description: 1-based rank among waiting entries (omitted when status is CONFIRMED)
+ *             examples:
+ *               confirmed:
+ *                 summary: Seat confirmed
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     tournamentId: t-002
+ *                     currentParticipants: 13
+ *                     status: CONFIRMED
+ *               waitlisted:
+ *                 summary: Added to waitlist when tournament is full
+ *                 value:
+ *                   success: true
+ *                   data:
+ *                     tournamentId: t-002
+ *                     currentParticipants: 50
+ *                     status: WAITLISTED
+ *                     waitlistPosition: 2
+ *       400:
+ *         description: Invalid tournament ID or tournament is COMPLETED/CANCELLED
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Authentication required
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: Tournament not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       409:
+ *         description: User has already joined or is already actively waitlisted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *             examples:
+ *               alreadyJoined:
+ *                 summary: Already a confirmed participant
+ *                 value:
+ *                   error: Already joined this tournament
+ *                   message: Already joined this tournament
+ *                   code: CONFLICT
+ *                   path: /api/tournaments/t-002/join
+ *                   requestId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+ *                   timestamp: "2026-06-25T10:00:00.000Z"
+ *               alreadyWaitlisted:
+ *                 summary: Already actively waitlisted
+ *                 value:
+ *                   error: Already on the tournament waitlist
+ *                   message: Already on the tournament waitlist
+ *                   code: CONFLICT
+ *                   path: /api/tournaments/t-002/join
+ *                   requestId: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+ *                   timestamp: "2026-06-25T10:00:00.000Z"
  */
 router.post(
   "/:id/join",

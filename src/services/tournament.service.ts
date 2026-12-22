@@ -194,6 +194,30 @@ function mapPrismaTournament(row: {
   };
 }
 
+function isPrismaUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+function isWaitlistUniqueViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const err = error as {
+    message?: unknown;
+    meta?: { modelName?: unknown; target?: unknown };
+  };
+  if (err.meta?.modelName === "TournamentWaitlist") return true;
+  const target = Array.isArray(err.meta?.target)
+    ? err.meta.target.join(",")
+    : String(err.meta?.target ?? "");
+  if (/waitlist|position/i.test(target)) return true;
+  return (
+    typeof err.message === "string" && /TournamentWaitlist/i.test(err.message)
+  );
+}
+
 export class TournamentService {
   /**
    * List tournaments with optional mode/status filters and offset pagination.
@@ -335,98 +359,111 @@ export class TournamentService {
     // waitlist instead (Issue #874). The waitlist is deterministic — the
     // tournament row lock serialises both the capacity check and the ticket
     // allocation, so the queue is strictly first-come, first-served.
-    return prisma.$transaction(async (tx) => {
-      // Take a FOR UPDATE row lock on the tournament before reading its capacity.
-      // Without it, two concurrent transactions can both read the same
-      // currentParticipants value, both pass the capacity check, and both
-      // increment — overfilling the roster. Locking serialises concurrent joins
-      // so exactly `maxParticipants` ever succeed (Issue #502).
-      await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${tournamentId} FOR UPDATE`;
+    let joinTarget: "CONFIRMED" | "WAITLISTED" | null = null;
 
-      // Re-fetch tournament inside transaction for a consistent snapshot
-      const txTournament = await tx.tournament.findUnique({
-        where: { id: tournamentId },
-      });
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // Take a FOR UPDATE row lock on the tournament before reading its capacity.
+        // Without it, two concurrent transactions can both read the same
+        // currentParticipants value, both pass the capacity check, and both
+        // increment — overfilling the roster. Locking serialises concurrent joins
+        // so exactly `maxParticipants` ever succeed (Issue #502).
+        await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${tournamentId} FOR UPDATE`;
 
-      if (!txTournament) {
-        throw new NotFoundError("Tournament not found");
-      }
-
-      // Re-check the saga guard inside the transaction as well — status may have
-      // changed between the outer read and the begin of this transaction.
-      this.assertJoinable(txTournament.status as TournamentStatus);
-
-      // Duplicate check first: a user who already holds a seat must not be able
-      // to slip into the waitlist as well.
-      const existingParticipant = await tx.tournamentParticipant.findUnique({
-        where: {
-          tournamentId_userId: { tournamentId, userId },
-        },
-      });
-
-      if (existingParticipant) {
-        throw new ConflictError("Already joined this tournament");
-      }
-
-      const existingEntry = await tx.tournamentWaitlist.findUnique({
-        where: {
-          tournamentId_userId: { tournamentId, userId },
-        },
-      });
-
-      if (existingEntry && existingEntry.status === "WAITING") {
-        throw new ConflictError("Already on the tournament waitlist");
-      }
-
-      // Atomic capacity check — serialised by the row lock above so concurrent
-      // requests see the latest count before deciding to join.
-      const hasFreeSlot =
-        txTournament.currentParticipants < txTournament.maxParticipants;
-
-      if (hasFreeSlot) {
-        const [, updatedTournament] = await Promise.all([
-          tx.tournamentParticipant.create({
-            data: { tournamentId, userId },
-          }),
-          tx.tournament.update({
-            where: { id: tournamentId },
-            data: { currentParticipants: { increment: 1 } },
-          }),
-        ]);
-
-        return {
-          currentParticipants: updatedTournament.currentParticipants,
-          status: "CONFIRMED" as const,
-        };
-      }
-
-      // The tournament is full → queue the user instead of rejecting them.
-      const ticket = await this.nextWaitlistTicket(tx, tournamentId);
-
-      if (existingEntry) {
-        // The user was on the waitlist before and left it — re-queue them with
-        // a fresh ticket (the unique (tournamentId, userId) row is reused).
-        await tx.tournamentWaitlist.update({
-          where: { id: existingEntry.id },
-          data: { status: "WAITING", position: ticket },
+        // Re-fetch tournament inside transaction for a consistent snapshot
+        const txTournament = await tx.tournament.findUnique({
+          where: { id: tournamentId },
         });
-      } else {
-        await tx.tournamentWaitlist.create({
-          data: {
-            tournamentId,
-            userId,
-            position: ticket,
-            status: "WAITING",
+
+        if (!txTournament) {
+          throw new NotFoundError("Tournament not found");
+        }
+
+        // Re-check the saga guard inside the transaction as well — status may have
+        // changed between the outer read and the begin of this transaction.
+        this.assertJoinable(txTournament.status as TournamentStatus);
+
+        // Duplicate check first: a user who already holds a seat must not be able
+        // to slip into the waitlist as well.
+        const existingParticipant = await tx.tournamentParticipant.findUnique({
+          where: {
+            tournamentId_userId: { tournamentId, userId },
           },
         });
-      }
 
-      return {
-        currentParticipants: txTournament.currentParticipants,
-        status: "WAITLISTED" as const,
-        waitlistPosition: await this.waitlistRank(tx, tournamentId, ticket),
-      };
-    });
+        if (existingParticipant) {
+          throw new ConflictError("Already joined this tournament");
+        }
+
+        const existingEntry = await tx.tournamentWaitlist.findUnique({
+          where: {
+            tournamentId_userId: { tournamentId, userId },
+          },
+        });
+
+        if (existingEntry && existingEntry.status === "WAITING") {
+          throw new ConflictError("Already on the tournament waitlist");
+        }
+
+        // Atomic capacity check — serialised by the row lock above so concurrent
+        // requests see the latest count before deciding to join.
+        const hasFreeSlot =
+          txTournament.currentParticipants < txTournament.maxParticipants;
+
+        if (hasFreeSlot) {
+          joinTarget = "CONFIRMED";
+          await tx.tournamentParticipant.create({
+            data: { tournamentId, userId },
+          });
+          const updatedTournament = await tx.tournament.update({
+            where: { id: tournamentId },
+            data: { currentParticipants: { increment: 1 } },
+          });
+
+          return {
+            currentParticipants: updatedTournament.currentParticipants,
+            status: "CONFIRMED" as const,
+          };
+        }
+
+        // The tournament is full → queue the user instead of rejecting them.
+        joinTarget = "WAITLISTED";
+        const ticket = await this.nextWaitlistTicket(tx, tournamentId);
+
+        if (existingEntry) {
+          // The user was on the waitlist before and left it — re-queue them with
+          // a fresh ticket (the unique (tournamentId, userId) row is reused).
+          await tx.tournamentWaitlist.update({
+            where: { id: existingEntry.id },
+            data: { status: "WAITING", position: ticket },
+          });
+        } else {
+          await tx.tournamentWaitlist.create({
+            data: {
+              tournamentId,
+              userId,
+              position: ticket,
+              status: "WAITING",
+            },
+          });
+        }
+
+        return {
+          currentParticipants: txTournament.currentParticipants,
+          status: "WAITLISTED" as const,
+          waitlistPosition: await this.waitlistRank(tx, tournamentId, ticket),
+        };
+      });
+    } catch (error) {
+      if (isPrismaUniqueViolation(error)) {
+        const message =
+          joinTarget === "WAITLISTED" || isWaitlistUniqueViolation(error)
+            ? "Already on the tournament waitlist"
+            : "Already joined this tournament";
+        throw new ConflictError(message);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -532,6 +569,18 @@ export class TournamentService {
 
       if (participant) {
         await tx.tournamentParticipant.delete({ where: { id: participant.id } });
+
+        // Guard against stale waitlist entries so a departing participant
+        // cannot immediately re-enter via promotion on leave.
+        const staleWaitlist = await tx.tournamentWaitlist.findUnique({
+          where: { tournamentId_userId: { tournamentId, userId } },
+        });
+        if (staleWaitlist && staleWaitlist.status === "WAITING") {
+          await tx.tournamentWaitlist.update({
+            where: { id: staleWaitlist.id },
+            data: { status: "CANCELLED" },
+          });
+        }
 
         const currentParticipants = Math.max(
           0,
