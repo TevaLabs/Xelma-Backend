@@ -3978,7 +3978,7 @@
     "/api/admin/cors-diagnostics": {
       "get": {
         "summary": "Resolved CORS origin allowlist for HTTP and Socket.IO",
-        "description": "Returns the effective CORS configuration that this process is\nenforcing right now, so operators can debug origin-mismatch\nerrors against frontends without needing shell access.\nAdmin only. Exposes only the resolved allowlist plus the\nconfig-shaping env vars (`NODE_ENV`, `CLIENT_URL`,\n`ALLOWED_ORIGINS`). No secrets are returned, and an optional\n`?origin=` query parameter reports whether that origin would\nbe accepted.\n",
+        "description": "Returns the effective CORS configuration that this process is\nenforcing right now, so operators can debug origin-mismatch\nerrors against frontends without needing shell access.\nAdmin only. Reports both the HTTP (`http`) and Socket.IO\n(`socket`) snapshots — the latter also includes the\ntransport-specific `methods` and `credentials` Socket.IO is\nconfigured with. Exposes only the resolved allowlist plus the\nconfig-shaping env vars (`NODE_ENV`, `CLIENT_URL`,\n`ALLOWED_ORIGINS`). No secrets are returned, and an optional\n`?origin=` query parameter reports whether that origin would\nbe accepted by HTTP and/or Socket.IO.\n",
         "tags": [
           "Admin"
         ],
