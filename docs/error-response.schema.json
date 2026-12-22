@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ErrorResponse",
+  "description": "Error envelope returned by the central error handler (src/middleware/errorHandler.middleware.ts).",
+  "type": "object",
+  "required": ["error", "message", "code", "path", "timestamp"],
+  "additionalProperties": false,
+  "properties": {
+    "error": { "type": "string", "description": "Error message, or the error class name on the hackathon app." },
+    "message": { "type": "string" },
+    "code": { "type": "string", "description": "Machine-readable code, e.g. VALIDATION_ERROR." },
+    "path": { "type": "string", "description": "Request URL, including the query string." },
+    "requestId": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "retryAfter": { "type": "integer", "minimum": 0, "description": "Seconds to wait before retrying." },
+    "details": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "field": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "stack": { "type": "string", "description": "Only sent when NODE_ENV is development." }
+  }
+}

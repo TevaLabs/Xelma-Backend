@@ -463,6 +463,7 @@ model MultiplayerSession {
   @@unique([userId])
   @@index([walletAddress])
   @@index([lastSeenAt])
+  @@index([disconnectedAt])
 }
 
 /// Dead-letter queue row for a notification or websocket dispatch that
@@ -508,7 +509,9 @@ model FailedDispatch {
 ///   - `payload` is the full data needed to reconstruct the dispatch.
 ///   - `attempts` starts at 0 and is incremented on each dispatch attempt.
 ///   - `processedAt` is set when status transitions to PROCESSED.
-///   - Rows older than OUTBOX_RETENTION_DAYS (default 7) can be deleted.
+///   - PROCESSED rows older than OUTBOX_RETENTION_DAYS (default 7) can be deleted.
+///   - FAILED rows older than OUTBOX_FAILED_RETENTION_DAYS (default 30) can be
+///     deleted; the escalated FailedDispatch DLQ row has its own cleanup TTL.
 model OutboxEvent {
   id            String            @id @default(uuid())
   eventType     OutboxEventType

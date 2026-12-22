@@ -37,6 +37,12 @@ jest.mock('../services/oracle', () => ({
   },
 }));
 
+const mockCheckSchemaReadiness = jest.fn();
+
+jest.mock('../services/schema-readiness.service', () => ({
+  checkSchemaReadiness: (...args: unknown[]) => mockCheckSchemaReadiness(...args),
+}));
+
 import healthRouter from '../routes/health';
 
 function createHealthTestApp() {
@@ -52,6 +58,15 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     mockCheckRedisHealth.mockResolvedValue({ status: 'healthy', durationMs: 1 });
     mockSorobanGetHealth.mockReturnValue({ initialized: true });
     mockOracleIsRunning.mockReturnValue(false);
+    mockCheckSchemaReadiness.mockResolvedValue({
+      database: 'healthy',
+      schema: 'compatible',
+      appliedMigrations: 1,
+      totalMigrations: 1,
+      pendingMigrations: 0,
+      pendingNames: [],
+      ready: true,
+    });
   });
 
   it('GET /health/live returns 200 alive without touching DB, Redis, Soroban, or Oracle', async () => {
@@ -121,6 +136,40 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
         process.env.HEALTH_DEGRADED_STATUS = prev;
       }
     }
+  });
+
+  it('GET /health/ready returns 503 when schema migrations are pending', async () => {
+    mockCheckSchemaReadiness.mockResolvedValue({
+      database: 'healthy',
+      schema: 'outdated',
+      appliedMigrations: 1,
+      totalMigrations: 2,
+      pendingMigrations: 1,
+      pendingNames: ['20260130171720_add_wins_streak'],
+      ready: false,
+    });
+    const app = createHealthTestApp();
+
+    const res = await request(app).get('/health/ready');
+
+    expect(res.status).toBe(503);
+    expect(res.body.data.status).toBe('unhealthy');
+    expect(res.body.data.services.schema.status).toBe('outdated');
+    expect(res.body.data.services.schema.pendingMigrations).toBe(1);
+
+    const legacy = await request(app).get('/health');
+    expect(legacy.status).toBe(200);
+    expect(legacy.body.data.services.schema.status).toBe('outdated');
+  });
+
+  it('GET /health/ready returns 200 when schema migrations are applied', async () => {
+    const app = createHealthTestApp();
+
+    const res = await request(app).get('/health/ready');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('healthy');
+    expect(res.body.data.services.schema.status).toBe('healthy');
   });
 });
 

@@ -15,6 +15,7 @@ const mockRedis = new FakeRedis();
 
 const mockLockMetrics = {
    distributedLockAcquisitionsTotal: { inc: jest.fn() },
+   distributedLockFailuresTotal: { inc: jest.fn() },
    distributedLockRenewalsTotal: { inc: jest.fn() },
    distributedLockLostTotal: { inc: jest.fn() },
    distributedLocksHeld: { inc: jest.fn(), dec: jest.fn() },

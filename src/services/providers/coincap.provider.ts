@@ -5,6 +5,18 @@ import { AssetPriceSet, PriceProvider } from '../price-provider.interface';
 
 const DEFAULT_MULTI_ASSET_URL = 'https://api.coincap.io/v2/assets?ids=bitcoin,ethereum,stellar';
 
+/** Same default as `ORACLE_REQUEST_TIMEOUT_MS`, used when a caller passes an unusable timeout. */
+export const DEFAULT_COINCAP_TIMEOUT_MS = 5000;
+
+/**
+ * axios treats a timeout of 0 (or a non-number) as "wait forever", which would
+ * let one stalled CoinCap request hold up the whole failover chain. Anything
+ * that is not a finite number above zero falls back to the default.
+ */
+export function resolveCoinCapTimeout(timeoutMs: number): number {
+  return Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_COINCAP_TIMEOUT_MS;
+}
+
 interface CoinCapAsset {
   id: string;
   priceUsd?: string;
@@ -13,7 +25,11 @@ interface CoinCapAsset {
 export class CoinCapProvider implements PriceProvider {
   readonly name = 'coincap';
 
-  constructor(private readonly url: string, private readonly timeoutMs: number) {}
+  private readonly timeoutMs: number;
+
+  constructor(private readonly url: string, timeoutMs: number) {
+    this.timeoutMs = resolveCoinCapTimeout(timeoutMs);
+  }
 
   async fetchPrice(): Promise<Decimal> {
     const response = await axios.get(this.url, { timeout: this.timeoutMs });

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, afterEach } from "@jest/globals";
+import request from "supertest";
 
 jest.mock("../services/stellar.service", () => ({
   isValidStellarAddress: (address: string) =>
@@ -223,6 +224,43 @@ describe("app factory", () => {
     ])("serves %s from both entrypoints", (route) => {
       expect(full.has(route)).toBe(true);
       expect(hackathon.has(route)).toBe(true);
+    });
+  });
+
+  describe("ENABLE_GLOBAL_API_RATE_LIMIT in full mode (#1122)", () => {
+    const originalFlag = process.env.ENABLE_GLOBAL_API_RATE_LIMIT;
+
+    afterEach(() => {
+      if (originalFlag === undefined) {
+        delete process.env.ENABLE_GLOBAL_API_RATE_LIMIT;
+      } else {
+        process.env.ENABLE_GLOBAL_API_RATE_LIMIT = originalFlag;
+      }
+    });
+
+    it("enables globalApiRateLimit in full mode when ENABLE_GLOBAL_API_RATE_LIMIT=true", () => {
+      process.env.ENABLE_GLOBAL_API_RATE_LIMIT = "true";
+      expect(resolveFeatures("full").globalApiRateLimit).toBe(true);
+      // Explicit override still wins
+      expect(resolveFeatures("full", { globalApiRateLimit: false }).globalApiRateLimit).toBe(false);
+    });
+
+    it("returns 429 on unauthenticated flood of /api when ENABLE_GLOBAL_API_RATE_LIMIT=true", async () => {
+      process.env.ENABLE_GLOBAL_API_RATE_LIMIT = "true";
+      const app = createApp({ mode: "full" });
+
+      // Default apiRateLimiter allows 100 requests per window; send 105 from a distinct IP
+      let hit429 = false;
+      for (let i = 0; i < 105; i++) {
+        const res = await request(app)
+          .get("/api/errors")
+          .set("X-Forwarded-For", "198.51.100.42");
+        if (res.status === 429) {
+          hit429 = true;
+          break;
+        }
+      }
+      expect(hit429).toBe(true);
     });
   });
 });

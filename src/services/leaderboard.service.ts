@@ -38,8 +38,10 @@ const LEADERBOARD_CACHE_TTL_SECONDS = parseInt(
  *
  * Materialized sorted set:
  * - Key: `${REDIS_CACHE_PREFIX}:leaderboard:zset`
- * - Score: totalEarnings (float, higher = better rank)
- * - Member: userId
+ * - Score: `0` (fixed); members are lexicographically encoded
+ *   `Decimal(20, 8)` keys (`encodeLeaderboardMember`) so ranking is
+ *   decimal-safe with zero IEEE 754 float precision loss.
+ * - Member: `<sign>:<12-digit-int>.<8-digit-frac>:<userId>`
  *
  * The sorted set is the primary rank-computation path. When it is absent
  * (Redis unavailable or after invalidation) the service falls back to the

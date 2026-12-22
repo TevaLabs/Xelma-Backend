@@ -466,7 +466,7 @@ rejects the request: the user is queued on a persistent waitlist
 #### **Education (`/api/education`)**
 
 - `GET /guides` - Get all educational guides grouped by category
-- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round
+- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round (`roundId` is optional and defaults to the last resolved round)
 
 #### **Chat (`/api/chat`)**
 
@@ -970,7 +970,8 @@ Core application metrics include:
 | `oracle_resolve_blocked_total`         | `reason`                         | Resolve attempts blocked by oracle safety guards (`stale_price`, `invalid_price`) |
 | `scheduler_runs_total`                 | `job`, `outcome`                 | Scheduler executions                                                              |
 | `scheduler_items_processed_total`      | `job`, `outcome`                 | Items processed by scheduler jobs                                                 |
-| `distributed_lock_acquisitions_total`  | `lock`, `outcome`                | Scheduler leader election: `acquired`, `denied`, `unavailable`, `unlocked`         |
+| `distributed_lock_acquisitions_total`  | `lock`, `outcome`                | Scheduler leader election: `acquired`, `denied`, `unavailable`, `unlocked`, `error` |
+| `distributed_lock_failures_total`      | `lock`, `reason`                 | Failed acquisitions: `held`, `redis_unavailable`, `error`                         |
 | `distributed_lock_renewals_total`      | `lock`, `outcome`                | Lock heartbeat renewals: `renewed`, `stolen`, `expired`, `error`                   |
 | `distributed_lock_lost_total`          | `lock`, `reason`                 | Locks lost mid-job: `stolen`, `expired`, `redis_error`, `max_hold_exceeded`        |
 | `distributed_locks_held`               | `lock`                           | Locks currently held by this instance                                             |
@@ -991,6 +992,12 @@ npm run prisma:migrate
 
 # (Optional) Seed database with sample data
 npm run db:seed
+```
+
+The seed also creates demo `ADMIN` and `ORACLE` users for local role-based access testing, next to the regular demo user. To sign in as them you need the secret keys, so point the seed at wallets you control (the placeholders it uses otherwise cannot sign a login challenge). Re-running the seed re-applies the roles:
+
+```bash
+SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
 ```
 
 #### Migration story (one schema, one command)
@@ -1518,7 +1525,7 @@ socket.on("bet:accepted", (data) => {
 });
 ```
 
-## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract.
+## See also [`src/docs/websocket.md`](src/docs/websocket.md) for the Socket.IO client contract and [`docs/socket-events.json`](docs/socket-events.json) for the machine-readable server-to-client event catalog (`npm run check:socket-catalog`).
 
 ## Testing
 
@@ -2086,13 +2093,13 @@ The server starts on `http://localhost:3001` (or the `PORT` in `.env`). See the 
 | `PORT`                      | `3001`                                                                        | Server listen port                                                         |
 | `DATABASE_URL`              | `postgresql://xelma:xelma@localhost:5432/xelma`                               | PostgreSQL connection                                                      |
 | `JWT_SECRET`                | `my-secret-key`                                                               | Signs JWT tokens (app refuses to start without it)                         |
-| `DATA_MODE`                 | `mock`                                                                        | Hackathon service data mode (set to `mock` to query Drizzle schema tables) |
+| `DATA_MODE`                 | `mock`                                                                        | Hackathon service data mode (set to `mock` to use mock data; tables are Prisma-managed) |
 | `ENABLE_MULTIPLAYER_SOCIAL` | `true`                                                                        | Feature flag to enable/disable chat and notifications routes               |
 | `COINGECKO_API_URL`         | `https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd` | Price oracle source                                                        |
 | `SOROBAN_RPC_URL`           | `https://soroban-testnet.stellar.org`                                         | Soroban RPC (alias: `STELLAR_RPC_URL`)                                     |
 | `SOROBAN_CONTRACT_ID`       | _(your deployed contract)_                                                    | Soroban prediction market contract (alias: `CONTRACT_ID`)                  |
 
-> **Note**: For the Hackathon MVP, the backend is fully migrated from in-memory arrays to PostgreSQL via Drizzle ORM for durable persistence of users, rounds, and bets. No in-memory stores are used.
+> **Note**: For the Hackathon MVP, the backend uses PostgreSQL via **Prisma ORM** for durable persistence of users, rounds, and bets, including the legacy `hackathon_*` tables. See [docs/architecture.md](docs/architecture.md#orm-ownership--where-do-i-put-a-new-table) for the ORM ownership decision table.
 
 ### 3. Hackathon Endpoint Curl Examples
 

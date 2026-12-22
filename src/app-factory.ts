@@ -87,6 +87,8 @@ export interface AppFeatures {
   predictions: boolean;
   /** Education guides and tips. `/api/education/*` */
   education: boolean;
+  /** Contextual education tip endpoint. `/api/education/tip` */
+  educationTips: boolean;
   /** Machine-readable error catalog. `/api/errors` */
   errorCatalog: boolean;
   /** Admin surfaces: metrics, CORS diagnostics, dead-letter queue, bet audit. */
@@ -134,6 +136,7 @@ const FULL_FEATURES: AppFeatures = {
   auth: true,
   predictions: true,
   education: true,
+  educationTips: process.env.ENABLE_EDUCATION_TIPS?.toLowerCase() === 'true',
   errorCatalog: true,
   adminRoutes: true,
   corsDiagnostics: true,
@@ -158,6 +161,7 @@ const HACKATHON_FEATURES: AppFeatures = {
   auth: true,
   predictions: false,
   education: false,
+  educationTips: false,
   errorCatalog: false,
   adminRoutes: false,
   corsDiagnostics: Boolean(process.env.ENABLE_CORS_DIAGNOSTICS),
@@ -185,6 +189,17 @@ export function resolveFeatures(
       resolved.multiplayerSocial && config.app.enableMultiplayerSocial;
   }
 
+  // ENABLE_GLOBAL_API_RATE_LIMIT opts full mode into the global /api
+  // read/write limiters (Issue #1122). Default remains false for backward
+  // compatibility; an explicit override still wins.
+  if (
+    mode === 'full' &&
+    overrides.globalApiRateLimit === undefined &&
+    process.env.ENABLE_GLOBAL_API_RATE_LIMIT?.toLowerCase() === 'true'
+  ) {
+    resolved.globalApiRateLimit = true;
+  }
+
   return resolved;
 }
 
@@ -206,6 +221,7 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
   app.use(requestIdMiddleware);
 
   const jsonLimit = process.env.JSON_BODY_LIMIT || '16kb';
+  const urlencodedLimit = process.env.URLENCODED_BODY_LIMIT || '32kb';
   const chatLimit = process.env.CHAT_BODY_LIMIT || jsonLimit;
   const predictionsLimit = process.env.PREDICTIONS_BODY_LIMIT || jsonLimit;
 
@@ -215,7 +231,7 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
 
   app.use(express.json({ limit: jsonLimit }));
   if (mode === 'full') {
-    app.use(express.urlencoded({ extended: true, limit: jsonLimit }));
+    app.use(express.urlencoded({ extended: true, limit: urlencodedLimit }));
   }
 
   app.use(
@@ -266,7 +282,16 @@ function mountApiRoutes(
     target.use('/predictions', noStoreHeaders, predictionsRoutes);
   }
   if (features.education) {
-    target.use('/education', educationRoutes);
+    if (features.educationTips) {
+      target.use('/education', educationRoutes);
+    } else {
+      target.use('/education', (req, res, next) => {
+        if (req.path === '/tip') {
+          return res.status(404).json({ error: 'NotFoundError', message: 'Route not found' });
+        }
+        return educationRoutes(req, res, next);
+      });
+    }
   }
 
   target.use(

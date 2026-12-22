@@ -15,11 +15,14 @@ type CacheMetrics = {
 
 /**
  * A single member returned from a sorted-set range query.
- * `score` is the raw Redis score (totalEarnings as a float).
+ * `value` is the decoded `userId`; `score` is the Redis ZSET score (`0` for
+ * lexicographically-encoded decimal-safe members) and `earnings` carries the
+ * exact `Decimal(20, 8)` string when decoded from a lexicographic member.
  */
 export type ZSetMember = {
   value: string;
   score: number;
+  earnings?: string;
 };
 
 const metrics: CacheMetrics = {
@@ -255,29 +258,104 @@ export async function setJsonToCache<T>(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Sorted-set helpers for the materialized leaderboard
+// Sorted-set helpers for the materialized leaderboard (#1127)
 //
-// The leaderboard sorted set stores every user's totalEarnings as the Redis
-// score so rank queries become O(log N) instead of a full-table COUNT(*).
+// Redis ZSET scores are IEEE 754 doubles (53-bit significand, ~15–16 decimal
+// digits), which lose precision on Prisma `Decimal(20, 8)` values (20 digits).
+// To guarantee decimal-safe ranking even near IEEE boundaries, all members are
+// stored with score `0` and a fixed-width lexicographically sortable member
+// key:
 //
-// Key format: `${REDIS_CACHE_PREFIX}:leaderboard:zset`
-// Score:      totalEarnings (float, higher = better rank)
-// Member:     userId (string)
+//   Non-negative: `1:<12-digit-int>.<8-digit-frac>:<userId>`
+//   Negative:     `0:<9s-complement-12-digit-int>.<9s-complement-8-digit-frac>:<userId>`
 //
-// The set is NOT versioned (unlike the JSON cache) because it is the
-// authoritative materialized view — invalidation removes the key entirely
-// and the service rebuilds it lazily on the next read.
+// Redis sorts equal-score ZSET members in exact byte order, so `ZRANGE ... REV`
+// and `ZREVRANK` match Prisma `orderBy: { totalEarnings: "desc" }` exactly for
+// every `Decimal(20, 8)` value without float rounding. A companion hash
+// (`${prefix}:leaderboard:zset:members`) maps `userId -> encodedMember` so
+// updates, removals, and rank lookups stay O(log N).
 // ─────────────────────────────────────────────────────────────────────────────
+
+const LEADERBOARD_INT_DIGITS = 12;
+const LEADERBOARD_FRAC_DIGITS = 8;
 
 function leaderboardZSetKey(): string {
   return `${getRedisCachePrefix()}:leaderboard:zset`;
 }
 
+function leaderboardZSetMembersKey(): string {
+  return `${getRedisCachePrefix()}:leaderboard:zset:members`;
+}
+
+function ninesComplement(digits: string): string {
+  let out = "";
+  for (let i = 0; i < digits.length; i += 1) {
+    out += String(9 - Number(digits[i]));
+  }
+  return out;
+}
+
 /**
- * Add or update a single member's score in the leaderboard sorted set.
- * Safe to call after every `userStats` upsert.
+ * Encode a `Decimal(20, 8)` value into a fixed-width string whose ASCII
+ * lexicographical order matches exact numeric order (ascending).
  */
-export async function zsetAdd(userId: string, score: number): Promise<void> {
+export function encodeLeaderboardDecimalKey(
+  earnings: string | number | { toString(): string },
+): string {
+  const raw = String(earnings).trim();
+  const negative = raw.startsWith("-");
+  const unsigned = negative ? raw.slice(1) : raw.replace(/^\+/, "");
+  const [intRaw = "0", fracRaw = ""] = unsigned.split(".");
+  const intDigits = intRaw.replace(/^0+(?=\d)/, "") || "0";
+  const paddedInt = intDigits
+    .padStart(LEADERBOARD_INT_DIGITS, "0")
+    .slice(-LEADERBOARD_INT_DIGITS);
+  const paddedFrac = fracRaw
+    .slice(0, LEADERBOARD_FRAC_DIGITS)
+    .padEnd(LEADERBOARD_FRAC_DIGITS, "0");
+
+  const isZero = /^0+$/.test(paddedInt) && /^0+$/.test(paddedFrac);
+  if (!negative || isZero) {
+    return `1:${paddedInt}.${paddedFrac}`;
+  }
+  return `0:${ninesComplement(paddedInt)}.${ninesComplement(paddedFrac)}`;
+}
+
+/** Encode `(earnings, userId)` into a decimal-safe lexicographic ZSET member. */
+export function encodeLeaderboardMember(
+  earnings: string | number | { toString(): string },
+  userId: string,
+): string {
+  return `${encodeLeaderboardDecimalKey(earnings)}:${userId}`;
+}
+
+/** Decode a lexicographic ZSET member back into `{ userId, earnings? }`. */
+export function decodeLeaderboardMember(member: string): {
+  userId: string;
+  earnings?: string;
+} {
+  const match = /^([01]):(\d{12})\.(\d{8}):(.+)$/.exec(member);
+  if (!match) {
+    return { userId: member };
+  }
+  const [, signBit, intPart, fracPart, userId] = match;
+  if (signBit === "1") {
+    const cleanInt = intPart.replace(/^0+(?=\d)/, "");
+    return { userId, earnings: `${cleanInt}.${fracPart}` };
+  }
+  const cleanInt = ninesComplement(intPart).replace(/^0+(?=\d)/, "");
+  const cleanFrac = ninesComplement(fracPart);
+  return { userId, earnings: `-${cleanInt}.${cleanFrac}` };
+}
+
+/**
+ * Add or update a single member's decimal-safe earnings in the leaderboard
+ * sorted set. Accepts a decimal string, Prisma Decimal, or number.
+ */
+export async function zsetAdd(
+  userId: string,
+  earnings: string | number | { toString(): string },
+): Promise<void> {
   const redisClient = await ensureClient();
   if (!redisClient) {
     metrics.bypasses += 1;
@@ -285,9 +363,20 @@ export async function zsetAdd(userId: string, score: number): Promise<void> {
   }
 
   try {
-    await redisClient.zAdd(leaderboardZSetKey(), { score, value: userId });
+    const zKey = leaderboardZSetKey();
+    const mKey = leaderboardZSetMembersKey();
+    const encoded = encodeLeaderboardMember(earnings, userId);
+    const previous = await redisClient.hGet(mKey, userId);
+    if (previous && previous !== encoded) {
+      await redisClient.zRem(zKey, previous);
+    }
+    await redisClient.zAdd(zKey, { score: 0, value: encoded });
+    await redisClient.hSet(mKey, userId, encoded);
     if (redisCacheDebug) {
-      logger.info("Leaderboard zset updated", { userId, score });
+      logger.info("Leaderboard zset updated", {
+        userId,
+        earnings: String(earnings),
+      });
     }
   } catch (error) {
     metrics.errors += 1;
@@ -310,7 +399,11 @@ export async function zsetRemove(userId: string): Promise<void> {
   }
 
   try {
-    await redisClient.zRem(leaderboardZSetKey(), userId);
+    const zKey = leaderboardZSetKey();
+    const mKey = leaderboardZSetMembersKey();
+    const encoded = await redisClient.hGet(mKey, userId);
+    await redisClient.zRem(zKey, encoded ?? userId);
+    await redisClient.hDel(mKey, userId);
   } catch (error) {
     metrics.errors += 1;
     logger.warn("Failed to remove member from leaderboard zset", {
@@ -343,11 +436,12 @@ export async function zsetCard(): Promise<number | null> {
 }
 
 /**
- * Return a page of leaderboard members ordered by score descending.
+ * Return a page of leaderboard members ordered by exact decimal earnings
+ * descending.
  *
  * @param offset  0-based start index (inclusive)
  * @param limit   Number of members to return
- * @returns Array of `{ value: userId, score: totalEarnings }`, or `null` on
+ * @returns Array of `{ value: userId, score, earnings? }`, or `null` on
  *          Redis unavailability so the caller can fall back to a DB query.
  */
 export async function zsetRangeWithScores(
@@ -361,7 +455,6 @@ export async function zsetRangeWithScores(
   }
 
   try {
-    // ZRANGE … REV BYSCORE returns highest scores first.
     const members = await redisClient.zRangeWithScores(
       leaderboardZSetKey(),
       offset,
@@ -369,7 +462,14 @@ export async function zsetRangeWithScores(
       { REV: true },
     );
     metrics.hits += 1;
-    return members;
+    return members.map((m) => {
+      const decoded = decodeLeaderboardMember(m.value);
+      return {
+        value: decoded.userId,
+        score: m.score,
+        ...(decoded.earnings !== undefined ? { earnings: decoded.earnings } : {}),
+      };
+    });
   } catch (error) {
     metrics.errors += 1;
     logger.warn("Failed to read leaderboard zset range", {
@@ -382,7 +482,7 @@ export async function zsetRangeWithScores(
 }
 
 /**
- * Return the 0-based rank of a user in the leaderboard (highest score = rank 0).
+ * Return the 0-based rank of a user in the leaderboard (highest earnings = rank 0).
  * Returns `null` when Redis is unavailable or the member is not in the set.
  */
 export async function zsetRank(userId: string): Promise<number | null> {
@@ -393,8 +493,11 @@ export async function zsetRank(userId: string): Promise<number | null> {
   }
 
   try {
-    // ZREVRANK returns 0 for the highest-scoring member.
-    const rank = await redisClient.zRevRank(leaderboardZSetKey(), userId);
+    const encoded = await redisClient.hGet(leaderboardZSetMembersKey(), userId);
+    const rank = await redisClient.zRevRank(
+      leaderboardZSetKey(),
+      encoded ?? userId,
+    );
     return rank ?? null;
   } catch (error) {
     metrics.errors += 1;
@@ -419,7 +522,7 @@ export async function invalidateLeaderboardSortedSet(): Promise<void> {
   }
 
   try {
-    await redisClient.del(leaderboardZSetKey());
+    await redisClient.del([leaderboardZSetKey(), leaderboardZSetMembersKey()]);
     metrics.invalidations += 1;
     if (redisCacheDebug) {
       logger.info("Leaderboard sorted set invalidated");

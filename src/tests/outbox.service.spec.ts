@@ -6,17 +6,19 @@
  *   - Failed dispatches increment `attempts` and reset to PENDING for retry.
  *   - Once `maxAttempts` is exhausted the row is marked FAILED and escalated
  *     to the DLQ so an operator can replay it.
- *   - `cleanupProcessed` only deletes PROCESSED rows older than the cutoff.
+ *   - `cleanupProcessed` deletes PROCESSED rows older than the cutoff and
+ *     FAILED rows older than the separate failed-retention TTL.
  *   - The poller skips rows that were already claimed by another instance
  *     (updateMany returns count=0).
  */
-import { describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
 // ─── mock prisma ─────────────────────────────────────────────────────────────
 
 const mockFindMany: any = jest.fn();
 const mockUpdateMany: any = jest.fn();
 const mockDeleteMany: any = jest.fn();
+const mockFailedDispatchDeleteMany: any = jest.fn();
 
 jest.mock('../lib/prisma', () => ({
   prisma: {
@@ -24,6 +26,9 @@ jest.mock('../lib/prisma', () => ({
       findMany: (...args: any[]) => mockFindMany(...args),
       updateMany: (...args: any[]) => mockUpdateMany(...args),
       deleteMany: (...args: any[]) => mockDeleteMany(...args),
+    },
+    failedDispatch: {
+      deleteMany: (...args: any[]) => mockFailedDispatchDeleteMany(...args),
     },
   },
 }));
@@ -68,7 +73,7 @@ jest.mock('@prisma/client', () => ({
   },
 }));
 
-import outboxService from '../services/outbox.service';
+import outboxService, { getOutboxFailedRetentionDays } from '../services/outbox.service';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -304,21 +309,83 @@ describe('OutboxService', () => {
   });
 
   describe('cleanupProcessed', () => {
-    it('deletes only PROCESSED rows older than the cutoff', async () => {
-      mockDeleteMany.mockResolvedValue({ count: 12 });
+    it('deletes PROCESSED rows older than the processed cutoff', async () => {
+      mockDeleteMany
+        .mockResolvedValueOnce({ count: 12 })
+        .mockResolvedValueOnce({ count: 0 });
 
-      const count = await outboxService.cleanupProcessed(7);
+      const count = await outboxService.cleanupProcessed(7, 30);
 
       expect(count).toBe(12);
-      const args: any = mockDeleteMany.mock.calls[0][0];
-      expect(args.where.status).toBe('PROCESSED');
-      expect(args.where.processedAt.lt).toBeInstanceOf(Date);
+      expect(mockDeleteMany).toHaveBeenCalledTimes(2);
+      const processedArgs: any = mockDeleteMany.mock.calls[0][0];
+      expect(processedArgs.where.status).toBe('PROCESSED');
+      expect(processedArgs.where.processedAt.lt).toBeInstanceOf(Date);
+
+      const failedArgs: any = mockDeleteMany.mock.calls[1][0];
+      expect(failedArgs.where.status).toBe('FAILED');
+      expect(failedArgs.where.updatedAt.lt).toBeInstanceOf(Date);
+    });
+
+    it('uses a separate cutoff for FAILED rows and sums both deletions', async () => {
+      mockDeleteMany
+        .mockResolvedValueOnce({ count: 3 })
+        .mockResolvedValueOnce({ count: 4 });
+
+      const before = Date.now();
+      const count = await outboxService.cleanupProcessed(7, 30);
+      const after = Date.now();
+
+      expect(count).toBe(7);
+      const processedCutoff: Date = mockDeleteMany.mock.calls[0][0].where.processedAt.lt;
+      const failedCutoff: Date = mockDeleteMany.mock.calls[1][0].where.updatedAt.lt;
+      // FAILED rows are kept longer, so their cutoff is further in the past
+      // (30d vs 7d).
+      expect(failedCutoff.getTime()).toBeLessThan(processedCutoff.getTime());
+      expect(failedCutoff.getTime()).toBeGreaterThanOrEqual(before - 30 * 86_400_000);
+      expect(failedCutoff.getTime()).toBeLessThanOrEqual(after - 30 * 86_400_000);
+    });
+
+    it('leaves FailedDispatch DLQ rows for their own cleanup TTL', async () => {
+      mockDeleteMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValueOnce({ count: 2 });
+
+      await outboxService.cleanupProcessed(7, 30);
+
+      expect(mockFailedDispatchDeleteMany).not.toHaveBeenCalled();
     });
 
     it('returns 0 when nothing is deleted', async () => {
-      mockDeleteMany.mockResolvedValue({ count: 0 });
+      mockDeleteMany
+        .mockResolvedValueOnce({ count: 0 })
+        .mockResolvedValueOnce({ count: 0 });
       const count = await outboxService.cleanupProcessed(7);
       expect(count).toBe(0);
+    });
+  });
+
+  describe('getOutboxFailedRetentionDays', () => {
+    const original = process.env.OUTBOX_FAILED_RETENTION_DAYS;
+
+    afterEach(() => {
+      if (original === undefined) delete process.env.OUTBOX_FAILED_RETENTION_DAYS;
+      else process.env.OUTBOX_FAILED_RETENTION_DAYS = original;
+    });
+
+    it('defaults to 30 days', () => {
+      delete process.env.OUTBOX_FAILED_RETENTION_DAYS;
+      expect(getOutboxFailedRetentionDays()).toBe(30);
+    });
+
+    it('honours a positive OUTBOX_FAILED_RETENTION_DAYS override', () => {
+      process.env.OUTBOX_FAILED_RETENTION_DAYS = '45';
+      expect(getOutboxFailedRetentionDays()).toBe(45);
+    });
+
+    it('falls back to 30 for invalid values', () => {
+      process.env.OUTBOX_FAILED_RETENTION_DAYS = 'nope';
+      expect(getOutboxFailedRetentionDays()).toBe(30);
     });
   });
 
