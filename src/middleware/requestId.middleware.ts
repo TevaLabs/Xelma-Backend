@@ -24,7 +24,7 @@ export function requestIdMiddleware(
   const requestId = incomingRequestId || randomUUID();
   
   // Attach to request object for use in handlers and services
-  (req as any).requestId = requestId;
+  req.requestId = requestId;
   
   // Set response header so client can correlate
   res.set('X-Request-ID', requestId);

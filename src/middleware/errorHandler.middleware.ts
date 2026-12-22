@@ -107,7 +107,7 @@ export function errorHandler(
   }
 
   const isDev = process.env.NODE_ENV === 'development';
-  const requestId = (req as any).requestId;
+  const requestId = req.requestId;
   const timestamp = new Date().toISOString();
 
   logger.error(`[${appError.code}] ${req.method} ${req.path} → ${appError.statusCode}`, {

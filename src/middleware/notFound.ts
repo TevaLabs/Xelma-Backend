@@ -12,7 +12,7 @@ import { Request, Response } from 'express';
  * API for both entrypoints (#637).
  */
 export function notFoundHandler(req: Request, res: Response): void {
-  const requestId = (req as any).requestId;
+  const requestId = req.requestId;
   const [pathname] = req.originalUrl.split('?');
 
   res.status(404).json({
