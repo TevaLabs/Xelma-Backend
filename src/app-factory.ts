@@ -87,8 +87,6 @@ export interface AppFeatures {
   predictions: boolean;
   /** Education guides and tips. `/api/education/*` */
   education: boolean;
-  /** Contextual education tip endpoint. `/api/education/tip` */
-  educationTips: boolean;
   /** Machine-readable error catalog. `/api/errors` */
   errorCatalog: boolean;
   /** Admin surfaces: metrics, CORS diagnostics, dead-letter queue, bet audit. */
@@ -136,7 +134,6 @@ const FULL_FEATURES: AppFeatures = {
   auth: true,
   predictions: true,
   education: true,
-  educationTips: process.env.ENABLE_EDUCATION_TIPS?.toLowerCase() === 'true',
   errorCatalog: true,
   adminRoutes: true,
   corsDiagnostics: true,
@@ -161,7 +158,6 @@ const HACKATHON_FEATURES: AppFeatures = {
   auth: true,
   predictions: false,
   education: false,
-  educationTips: false,
   errorCatalog: false,
   adminRoutes: false,
   corsDiagnostics: Boolean(process.env.ENABLE_CORS_DIAGNOSTICS),
@@ -189,17 +185,6 @@ export function resolveFeatures(
       resolved.multiplayerSocial && config.app.enableMultiplayerSocial;
   }
 
-  // ENABLE_GLOBAL_API_RATE_LIMIT opts full mode into the global /api
-  // read/write limiters (Issue #1122). Default remains false for backward
-  // compatibility; an explicit override still wins.
-  if (
-    mode === 'full' &&
-    overrides.globalApiRateLimit === undefined &&
-    process.env.ENABLE_GLOBAL_API_RATE_LIMIT?.toLowerCase() === 'true'
-  ) {
-    resolved.globalApiRateLimit = true;
-  }
-
   return resolved;
 }
 
@@ -217,21 +202,10 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
   // this stack.
   app.use(compression());
 
-  // Assign a request ID before parsers can reject a request.
-  app.use(requestIdMiddleware);
-
   const jsonLimit = process.env.JSON_BODY_LIMIT || '16kb';
-  const urlencodedLimit = process.env.URLENCODED_BODY_LIMIT || '32kb';
-  const chatLimit = process.env.CHAT_BODY_LIMIT || jsonLimit;
-  const predictionsLimit = process.env.PREDICTIONS_BODY_LIMIT || jsonLimit;
-
-  // Dedicated request body size limits for chat and predictions routes (#891)
-  app.use(['/api/chat', '/api/v1/chat'], express.json({ limit: chatLimit }));
-  app.use(['/api/predictions', '/api/v1/predictions'], express.json({ limit: predictionsLimit }));
-
   app.use(express.json({ limit: jsonLimit }));
   if (mode === 'full') {
-    app.use(express.urlencoded({ extended: true, limit: urlencodedLimit }));
+    app.use(express.urlencoded({ extended: true, limit: jsonLimit }));
   }
 
   app.use(
@@ -243,6 +217,8 @@ function mountBaseMiddleware(app: Application, mode: AppMode): void {
     }),
   );
 
+  // Correlation ID first, so everything downstream can log it.
+  app.use(requestIdMiddleware);
   app.use(metricsMiddleware);
   // Both modes log the same shape (method, path, status, durationMs,
   // requestId) on response finish — see src/middleware/httpLogger.middleware.ts
@@ -282,16 +258,7 @@ function mountApiRoutes(
     target.use('/predictions', noStoreHeaders, predictionsRoutes);
   }
   if (features.education) {
-    if (features.educationTips) {
-      target.use('/education', educationRoutes);
-    } else {
-      target.use('/education', (req, res, next) => {
-        if (req.path === '/tip') {
-          return res.status(404).json({ error: 'NotFoundError', message: 'Route not found' });
-        }
-        return educationRoutes(req, res, next);
-      });
-    }
+    target.use('/education', educationRoutes);
   }
 
   target.use(
@@ -383,14 +350,10 @@ export function createApp(options: CreateAppOptions = {}): Application {
   }
 
   if (features.deprecationHeaders) {
-    const apiSunsetDate =
-      config.app?.apiSunsetDate ||
-      process.env.API_SUNSET_DATE ||
-      'Sat, 01 Jan 2027 00:00:00 GMT';
     app.use('/api', (req: Request, res: Response, next: NextFunction) => {
       if (!req.path.startsWith('/v1')) {
         res.setHeader('Deprecation', 'true');
-        res.setHeader('Sunset', apiSunsetDate);
+        res.setHeader('Sunset', process.env.API_SUNSET_DATE || 'Sat, 01 Jan 2027 00:00:00 GMT');
         res.setHeader('Link', `</api/v1${req.path}>; rel="successor-version"`);
       }
       next();
@@ -423,7 +386,9 @@ export function createApp(options: CreateAppOptions = {}): Application {
   }
 
   if (includeErrorHandlers) {
-    // Both modes use the shared error envelope. Hackathon keeps its legacy labels.
+    // Both apps share a single 404 handler so unmatched routes return an
+    // identical response shape regardless of entrypoint (#637). Each mode
+    // still keeps its own error handler for errors forwarded via next(err).
     app.use(notFoundHandler);
     if (mode === 'full') {
       app.use(fullErrorHandler);
