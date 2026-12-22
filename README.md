@@ -1000,6 +1000,13 @@ The seed also creates demo `ADMIN` and `ORACLE` users for local role-based acces
 SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
 ```
 
+Seeding is idempotent for every table it touches (users, messages, tournaments, and the hackathon mock tables). Each record is looked up by a stable key first, so a second run inserts nothing, logs the rows it skipped, and leaves row counts unchanged. A partially populated database is repaired safely: missing messages are recreated and existing user data is never overwritten.
+
+```bash
+# Safe to run repeatedly; the second run only logs skips.
+npm run db:seed
+```
+
 #### Migration story (one schema, one command)
 
 This project uses **Prisma as the single migration tool** against the PostgreSQL database:

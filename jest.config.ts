@@ -39,6 +39,7 @@ const integrationTestFiles = [
   "error.spec.ts",
   "data-mode.spec.ts",
   "security.spec.ts",
+  "seed-idempotency.integration.spec.ts",
   "hackathon-endpoints.spec.ts",
   "monetary-serialization.spec.ts",
   "tournaments.routes.spec.ts",

@@ -327,6 +327,42 @@ describe('assertPreflightOrExit', () => {
     expect(() => assertPreflightOrExit(HACKATHON_ENV)).not.toThrow();
   });
 
+  it('does not throw when numeric settings are valid', () => {
+    const env = {
+      ...FULL_ENV,
+      RETENTION_BATCH_SIZE: '500',
+      RETENTION_AUDIT_LOGS_TTL_DAYS: '30',
+      REDIS_CONNECT_TIMEOUT_MS: '1500',
+    };
+    expect(() => assertPreflightOrExit(env)).not.toThrow();
+  });
+
+  it('fails fast with the variable name when a numeric setting is not an integer', () => {
+    const env = { ...FULL_ENV, RETENTION_BATCH_SIZE: 'abc' };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('RETENTION_BATCH_SIZE');
+  });
+
+  it('fails fast when a numeric setting is below its minimum', () => {
+    const env = { ...FULL_ENV, RETENTION_AUDIT_LOGS_TTL_DAYS: '0' };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toMatch(/RETENTION_AUDIT_LOGS_TTL_DAYS/);
+  });
+
+  it('fails fast when a numeric setting is above its maximum', () => {
+    const env = { ...FULL_ENV, REDIS_FAIL_COOLDOWN_MS: '999999999' };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(false);
+    expect(result.errors.join('\n')).toContain('REDIS_FAIL_COOLDOWN_MS');
+  });
+
+  it('throws PreflightError in test environment when numeric settings are invalid', () => {
+    const env = { ...FULL_ENV, RETENTION_BATCH_SIZE: '-5' };
+    expect(() => assertPreflightOrExit(env)).toThrow(PreflightError);
+  });
+
   it('throws PreflightError in test environment when checks fail', () => {
     const env = { NODE_ENV: 'test', JEST_WORKER_ID: '1' };
     expect(() => assertPreflightOrExit(env)).toThrow(PreflightError);
