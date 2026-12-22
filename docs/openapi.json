@@ -2115,6 +2115,21 @@
         "parameters": [
           {
             "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "WIN",
+                "LOSS",
+                "ROUND_START",
+                "BONUS_AVAILABLE",
+                "ANNOUNCEMENT"
+              ]
+            },
+            "description": "Only return notifications of this type"
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "type": "integer",
