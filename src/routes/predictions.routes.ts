@@ -31,6 +31,8 @@ import {
    ValidationError,
 } from '../utils/errors';
 import { serializePrediction, serializeRound } from '../serializers/monetary.serializer';
+import { validateParams } from '../middleware/validateParams.middleware';
+import { roundIdParamSchema } from '../schemas/uuid-param.schema';
 
 const router = Router();
 const SUBMIT_PREDICTION_ENDPOINT = '/api/predictions/submit';
@@ -344,7 +346,7 @@ router.get(
  *         description: List of predictions
  */
 router.get(
-   '/round/:roundId',
+   '/round/:roundId', validateParams(roundIdParamSchema),
    asyncHandler(async (req: Request, res: Response) => {
       const { roundId } = req.params;
 

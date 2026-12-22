@@ -31,6 +31,8 @@ import {
 import { serializeBet } from "../serializers/monetary.serializer";
 import { prisma } from "../lib/prisma";
 import { executeBet } from "./bet-execution";
+import { validateParams } from '../middleware/validateParams.middleware';
+import { roundIdParamSchema, uuidParamSchema } from '../schemas/uuid-param.schema';
 
 const router = Router();
 
@@ -386,7 +388,7 @@ router.get(
  *         description: Admin access required
  */
 router.get(
-  "/reconciliation/round/:roundId",
+  "/reconciliation/round/:roundId", validateParams(roundIdParamSchema),
   requireAdmin,
   (async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -423,7 +425,7 @@ router.get(
  *         description: Bet not found
  */
 router.get(
-  "/:id",
+  "/:id", validateParams(uuidParamSchema),
   requireAdmin,
   ((req: Request, res: Response, next: NextFunction) => {
     try {
