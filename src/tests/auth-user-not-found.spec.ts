@@ -80,7 +80,7 @@ describe("authenticateUser — deleted user with a valid JWT (#969)", () => {
 
     expect(res.status).toBe(401);
     expect(res.body.error).toBe("Invalid or expired token");
-    expect(res.body.code).toBeUndefined();
+    expect(res.body.code).toBe(ErrorCode.AUTHENTICATION_ERROR);
     expect(mockUserFindUnique).not.toHaveBeenCalled();
   });
 

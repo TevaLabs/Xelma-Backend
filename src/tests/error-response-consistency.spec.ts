@@ -118,7 +118,7 @@ describe("Error Response Consistency", () => {
 
       expect(res.status).toBe(401);
       expectStandardErrorShape(res.body, "AUTHENTICATION_ERROR");
-      expect(res.body.error).toBe("AuthenticationError");
+      expect(res.body.error).toBe("No token provided");
     });
 
     it("returns standard error shape for invalid auth token", async () => {
@@ -148,7 +148,7 @@ describe("Error Response Consistency", () => {
 
       expect(res.status).toBe(400);
       expectStandardErrorShape(res.body, "VALIDATION_ERROR");
-      expect(res.body.error).toBe("ValidationError");
+      expect(res.body.error).toBe("walletAddress is required");
 
       // Validation errors should include details
       if (res.body.details) {

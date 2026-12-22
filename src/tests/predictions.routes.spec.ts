@@ -22,6 +22,9 @@ jest.mock('../lib/prisma', () => ({
     },
     idempotencyKey: {
       findUnique: (...args: any[]) => mockIdempotencyFindUnique(...args),
+      create: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      delete: jest.fn().mockResolvedValue({}),
       upsert: (...args: any[]) => mockIdempotencyUpsert(...args),
     },
     $disconnect: jest.fn().mockResolvedValue(undefined),

@@ -68,10 +68,12 @@ describe('Request ID Tracing', () => {
       const hasRequestIdLog = logCalls.some((call) => {
         const message = call[0];
         const metadata = call[1];
-        
+
         return (
-          message.includes('GET /') &&
+          message === 'http request' &&
           metadata &&
+          metadata.method === 'GET' &&
+          metadata.path === '/' &&
           metadata.requestId &&
           typeof metadata.requestId === 'string'
         );
@@ -139,7 +141,7 @@ describe('Request ID Tracing', () => {
         .expect(200);
 
       expect(res.headers['x-request-id']).toBe('test-request-id-123');
-      expect(['healthy', 'degraded']).toContain(res.body.status);
+      expect(['healthy', 'degraded']).toContain(res.body.data.status);
     });
   });
 

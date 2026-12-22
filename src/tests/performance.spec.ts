@@ -21,7 +21,7 @@ import {
   measureWebSocketFanout,
   runConcurrentLoad,
 } from "./load-test.harness";
-import { betStore } from "../data/bet-store";
+import { prisma } from "../lib/prisma";
 
 // Mock external services to keep performance tests focused on backend logic
 jest.mock("../services/stellar.service", () => ({
@@ -32,7 +32,12 @@ jest.mock("../services/stellar.service", () => ({
 jest.mock("../services/soroban.service", () => ({
   __esModule: true,
     default: {
-      placeBet: jest.fn().mockResolvedValue(undefined),
+      placeBet: jest
+        .fn()
+        .mockResolvedValue({ state: "on-chain-success", txHash: "tx-perf" }),
+      placePrecisionBet: jest
+        .fn()
+        .mockResolvedValue({ state: "on-chain-success", txHash: "tx-perf" }),
       ensureInitialized: jest.fn(),
       getActiveRound: jest.fn().mockResolvedValue(null),
     },
@@ -44,6 +49,7 @@ jest.mock("../lib/redis", () => {
     eval: jest.fn().mockResolvedValue(1),
   };
   return {
+    isRedisConfigured: jest.fn().mockReturnValue(true),
     invalidateNamespace: jest.fn().mockResolvedValue(undefined),
     invalidateLeaderboardSortedSet: jest.fn().mockResolvedValue(undefined),
     getCacheMetrics: jest.fn().mockReturnValue({ enabled: false }),
@@ -69,128 +75,176 @@ jest.mock("../middleware/rateLimiter.middleware", () => ({
 }));
 
 // Mock Prisma to keep tests lightweight and avoid DB dependency
-jest.mock("../lib/prisma", () => ({
-  prisma: {
+jest.mock("../lib/prisma", () => {
+  const bets: any[] = [];
+  let nextBetId = 1;
+  const betModel = {
+    create: jest.fn(async ({ data }: any) => {
+      const bet = {
+        id: `bet-${nextBetId++}`,
+        ...data,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      bets.push(bet);
+      return bet;
+    }),
+    update: jest.fn(async ({ where, data }: any) => {
+      const bet = bets.find((b) => b.id === where.id);
+      if (!bet) throw new Error("Bet not found");
+      Object.assign(bet, data);
+      return { ...bet };
+    }),
+    findUnique: jest.fn(async ({ where }: any) =>
+      bets.find((b) => b.id === where.id) ?? null
+    ),
+    findMany: jest.fn(async () => bets),
+    count: jest.fn(async () => bets.length),
+  };
+  const tx = {
+    round: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: "some-uuid",
+        status: "ACTIVE",
+        mode: "UP_DOWN",
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 60_000),
+        startPrice: 0.1,
+        endPrice: null,
+        poolUp: 0,
+        poolDown: 0,
+        priceRanges: [],
+        resolvedAt: null,
+      }),
+      findFirst: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({
+        id: "some-uuid",
+        status: "ACTIVE",
+        mode: "UP_DOWN",
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 60_000),
+        startPrice: 0.1,
+        endPrice: null,
+        poolUp: 10,
+        poolDown: 0,
+        priceRanges: [],
+        resolvedAt: null,
+      }),
+    },
+    prediction: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({}),
+      create: jest.fn().mockImplementation(({ data }: any) =>
+        Promise.resolve({
+          id: `pred-${data.roundId}`,
+          ...data,
+          createdAt: new Date(),
+        })
+      ),
+    },
+    bet: betModel,
     user: {
       findUnique: jest.fn().mockResolvedValue({
         id: "perf-user-id",
         walletAddress:
           "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
         role: "USER",
+        virtualBalance: 1000,
+      }),
+      create: jest.fn(async ({ data }: any) => ({
+        id: data.id ?? "perf-user-id",
+        ...data,
+      })),
+      update: jest.fn().mockResolvedValue({
+        id: "perf-user-id",
+        walletAddress:
+          "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
+        role: "USER",
+        virtualBalance: 990,
       }),
     },
-    authChallenge: {
-      findMany: jest.fn().mockResolvedValue([]),
-      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
-      create: jest.fn().mockResolvedValue({
-        id: "ch-1",
-        challenge: "xelma_auth_perf",
-        expiresAt: new Date(),
-      }),
+    outboxEvent: {
+      create: jest.fn().mockResolvedValue({ id: "outbox-1" }),
     },
-    round: {
-      findMany: jest.fn().mockResolvedValue([]),
-      findFirst: jest.fn().mockResolvedValue(null),
-      findUnique: jest.fn().mockResolvedValue({
-        id: "some-uuid",
-        status: "ACTIVE",
-        mode: "UP_DOWN",
-      }),
-    },
-    prediction: {
-      findUnique: jest.fn().mockResolvedValue(null),
-    },
-    idempotencyKey: {
-      findUnique: jest.fn().mockResolvedValue(null),
-      create: jest.fn().mockResolvedValue({ id: "idem-1" }),
-      upsert: jest.fn().mockResolvedValue({ id: "idem-1" }),
-      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
-      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-    },
-    mockRound: {
-      findMany: jest.fn().mockResolvedValue([
-        {
-          id: "btc-updown-live",
-          asset: "BTC",
-          mode: "updown",
-          status: "live",
-          startPrice: 60000,
-          poolUp: 0,
-          poolDown: 0,
-          closesAt: new Date(Date.now() + 300_000).toISOString(),
-        },
-      ]),
-    },
-    mockLeaderboard: {
-      findMany: jest.fn().mockResolvedValue([]),
-    },
-    mockPlatformStat: {
-      findFirst: jest.fn().mockResolvedValue(null),
-    },
-    $transaction: jest.fn((cb) =>
-      cb({
-        round: {
-          findUnique: jest.fn().mockResolvedValue({
-            id: "some-uuid",
-            status: "ACTIVE",
-            mode: "UP_DOWN",
-            startTime: new Date(),
-            endTime: new Date(Date.now() + 60_000),
-            startPrice: 0.1,
-            endPrice: null,
+  };
+  return {
+    prisma: {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: "perf-user-id",
+          walletAddress:
+            "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
+          role: "USER",
+        }),
+        create: tx.user.create,
+      },
+      authChallenge: {
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        create: jest.fn().mockResolvedValue({
+          id: "ch-1",
+          challenge: "xelma_auth_perf",
+          expiresAt: new Date(),
+        }),
+      },
+      round: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn().mockResolvedValue({
+          id: "some-uuid",
+          status: "ACTIVE",
+          mode: "UP_DOWN",
+        }),
+        update: tx.round.update,
+      },
+      prediction: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findUniqueOrThrow: jest.fn().mockImplementation(({ where }: any) =>
+          Promise.resolve({
+            id: where.id,
+            roundId: "some-uuid",
+            userId: "perf-user-id",
+            amount: 10,
+            side: "UP",
+            chainStatus: "CONFIRMED",
+            createdAt: new Date(),
+          })
+        ),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      bet: betModel,
+      idempotencyKey: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: "idem-1" }),
+        upsert: jest.fn().mockResolvedValue({ id: "idem-1" }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      mockRound: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: "btc-updown-live",
+            asset: "BTC",
+            mode: "updown",
+            status: "live",
+            startPrice: 60000,
             poolUp: 0,
             poolDown: 0,
-            priceRanges: [],
-            resolvedAt: null,
-          }),
-          update: jest.fn().mockResolvedValue({
-            id: "some-uuid",
-            status: "ACTIVE",
-            mode: "UP_DOWN",
-            startTime: new Date(),
-            endTime: new Date(Date.now() + 60_000),
-            startPrice: 0.1,
-            endPrice: null,
-            poolUp: 10,
-            poolDown: 0,
-            priceRanges: [],
-            resolvedAt: null,
-          }),
-        },
-        prediction: {
-          findUnique: jest.fn().mockResolvedValue(null),
-          create: jest.fn().mockImplementation(({ data }: any) =>
-            Promise.resolve({
-              id: `pred-${data.roundId}`,
-              ...data,
-              createdAt: new Date(),
-            })
-          ),
-        },
-        user: {
-          findUnique: jest.fn().mockResolvedValue({
-            id: "perf-user-id",
-            walletAddress:
-              "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
-            role: "USER",
-            virtualBalance: 1000,
-          }),
-          update: jest.fn().mockResolvedValue({
-            id: "perf-user-id",
-            walletAddress:
-              "GB3JDWCQWJ5VQJ3H6E6GQGZVFKU4ZQXGJ6S4Q2W7S6ZJ5R2YQH2B7ZQX",
-            role: "USER",
-            virtualBalance: 990,
-          }),
-        },
-        outboxEvent: {
-          create: jest.fn().mockResolvedValue({ id: "outbox-1" }),
-        },
-      })
-    ),
-    $disconnect: jest.fn().mockResolvedValue(undefined),
-  },
-}));
+            closesAt: new Date(Date.now() + 300_000).toISOString(),
+          },
+        ]),
+      },
+      mockLeaderboard: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      mockPlatformStat: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      $transaction: jest.fn((cb) => cb(tx)),
+      $disconnect: jest.fn().mockResolvedValue(undefined),
+    },
+  };
+});
 
 const LOAD_CONFIG = getLoadTestConfig();
 const WALLET =
@@ -398,7 +452,7 @@ describe("Load Test Harness — Duplicate idempotency (#500)", () => {
     const { concurrency, iterations, maxP95LatencyMs, maxErrorRate } =
       LOAD_CONFIG.idempotency;
     const idempotencyKey = `load-idempotency-${Date.now()}`;
-    const beforeCount = betStore.getBets({ address: BET_WALLET }).length;
+    const beforeCount = await prisma.bet.count();
 
     const result = await runConcurrentLoad({
       concurrency,
@@ -425,7 +479,7 @@ describe("Load Test Harness — Duplicate idempotency (#500)", () => {
 
     console.log(formatLoadTestReport("duplicate idempotency", result));
 
-    const created = betStore.getBets({ address: BET_WALLET }).length - beforeCount;
+    const created = (await prisma.bet.count()) - beforeCount;
     expect(created).toBe(1);
     expect(result.errorRate).toBeLessThanOrEqual(maxErrorRate);
     expect(result.latencyMs.p95).toBeLessThanOrEqual(maxP95LatencyMs);

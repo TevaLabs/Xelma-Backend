@@ -1,11 +1,11 @@
 {
   "item": [
     {
-      "id": "6a155b22-71f5-450e-a31d-d9625e33f7c3",
+      "id": "7009abc9-7862-42d4-97fb-537e5ae0c7c1",
       "name": "api",
       "item": [
         {
-          "id": "4d1b6d63-f5e5-4d4b-b547-b6e81f08c2c3",
+          "id": "1e951951-0883-46b0-9c94-125f6183b317",
           "name": "Return per-wallet stats for a Stellar address",
           "request": {
             "name": "Return per-wallet stats for a Stellar address",
@@ -45,7 +45,7 @@
           },
           "response": [
             {
-              "id": "3662b2d9-ee9e-4aaa-b082-694d16b85a29",
+              "id": "81e73a13-b978-4b06-ade9-88da3a1683a4",
               "name": "Wallet-specific stats matching production profile contract",
               "originalRequest": {
                 "url": {
@@ -86,12 +86,12 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"success\": true,\n  \"stats\": {\n    \"totalWins\": 3855,\n    \"totalLosses\": 7057,\n    \"currentStreak\": 4318,\n    \"pendingWinnings\": \"1000.33333333\",\n    \"isRegistered\": false\n  },\n  \"profile\": {\n    \"balance\": \"1000.33333333\",\n    \"xp\": 4875,\n    \"rankTitle\": \"string\"\n  }\n}",
+              "body": "{\n  \"success\": true,\n  \"stats\": {\n    \"totalWins\": 7025,\n    \"totalLosses\": 2304,\n    \"currentStreak\": 1150,\n    \"pendingWinnings\": \"1000.33333333\",\n    \"isRegistered\": true\n  },\n  \"profile\": {\n    \"balance\": \"1000.33333333\",\n    \"xp\": 7811,\n    \"rankTitle\": \"string\"\n  }\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "c0536c95-166d-4e47-9039-8f8e8f06176d",
+              "id": "ac5a49e5-209b-4913-aa72-41d8aa087640",
               "name": "Invalid wallet address",
               "originalRequest": {
                 "url": {
@@ -137,11 +137,11 @@
           }
         },
         {
-          "id": "839370d7-6f9e-4aeb-95fb-267712b4bad9",
+          "id": "cf396ade-f6b2-4f82-a21b-fa5a09c72909",
           "name": "tournaments",
           "item": [
             {
-              "id": "6e96d114-fbea-4034-bd44-c995387b4910",
+              "id": "d6b5a659-76dd-42af-950a-ea1cdcd434d1",
               "name": "List tournaments",
               "request": {
                 "name": "List tournaments",
@@ -192,7 +192,7 @@
               },
               "response": [
                 {
-                  "id": "bdd2daa4-7c32-4661-b7af-395a09c8b4cc",
+                  "id": "c2785f10-7e98-4dbc-aa32-b1e4d42b9d85",
                   "name": "Paginated tournament list",
                   "originalRequest": {
                     "url": {
@@ -240,12 +240,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"success\": false,\n  \"data\": [\n    {\n      \"value\": \"reference #/components/schemas/Tournament not found in the OpenAPI spec\"\n    },\n    {\n      \"value\": \"reference #/components/schemas/Tournament not found in the OpenAPI spec\"\n    }\n  ],\n  \"meta\": {\n    \"pagination\": {\n      \"limit\": 7683,\n      \"offset\": 1571,\n      \"total\": 9461\n    }\n  }\n}",
+                  "body": "{\n  \"success\": false,\n  \"data\": [\n    {\n      \"value\": \"reference #/components/schemas/Tournament not found in the OpenAPI spec\"\n    },\n    {\n      \"value\": \"reference #/components/schemas/Tournament not found in the OpenAPI spec\"\n    }\n  ],\n  \"meta\": {\n    \"pagination\": {\n      \"limit\": 9073,\n      \"offset\": 2017,\n      \"total\": 8672\n    }\n  }\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "80bf1834-50ad-4b4c-93b4-927114bbbf62",
+                  "id": "f5ffa19c-0136-4169-aaf6-6cfa0d965f92",
                   "name": "Invalid mode or status",
                   "originalRequest": {
                     "url": {
@@ -304,7 +304,7 @@
               }
             },
             {
-              "id": "045c08e3-0902-42b8-9f14-d08fe49a11e2",
+              "id": "717049f5-a60b-4bef-b9e1-9117537ba068",
               "name": "Create a tournament (start of the saga lifecycle)",
               "request": {
                 "name": "Create a tournament (start of the saga lifecycle)",
@@ -351,7 +351,7 @@
               },
               "response": [
                 {
-                  "id": "a666390b-fba1-4f90-88ea-1a5d10628a74",
+                  "id": "ae07fbbb-d65d-4072-b982-7b5b8725ba6d",
                   "name": "Tournament created",
                   "originalRequest": {
                     "url": {
@@ -399,7 +399,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "bb4e29bd-43c2-4691-a325-583f3bfc4e41",
+                  "id": "72ff99e2-d82e-478c-a5d3-6a75b1e6eb93",
                   "name": "Invalid tournament parameters",
                   "originalRequest": {
                     "url": {
@@ -447,7 +447,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "ce882bd2-2fc1-48d3-98c8-45991fb28b90",
+                  "id": "e1fd4c18-844f-44a5-a930-1cba8c0ea139",
                   "name": "Authentication required",
                   "originalRequest": {
                     "url": {
@@ -495,7 +495,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "76635e5f-4605-486d-be49-b063bb75ed73",
+                  "id": "eb0284c3-04a7-49ee-96c4-da61f23f69c6",
                   "name": "Lifecycle violation",
                   "originalRequest": {
                     "url": {
@@ -549,11 +549,11 @@
               }
             },
             {
-              "id": "d22e2b8f-0df4-4435-9a93-0abb21c9b4ce",
+              "id": "016598d6-21c2-4430-ad07-753f3e8f6dda",
               "name": "{id}",
               "item": [
                 {
-                  "id": "40f7c9ed-1150-4ebe-ae84-f8fbf793cd17",
+                  "id": "d8bc2208-d96d-4107-815e-04e7289bccb9",
                   "name": "Lock a tournament (close the join window)",
                   "request": {
                     "name": "Lock a tournament (close the join window)",
@@ -595,7 +595,7 @@
                   },
                   "response": [
                     {
-                      "id": "018eb89a-ee68-4bb2-9e7c-4c638ee5fa98",
+                      "id": "2cd5008e-c1d0-4c89-9c6d-d97a888daa3d",
                       "name": "Tournament locked",
                       "originalRequest": {
                         "url": {
@@ -645,7 +645,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "d10d9aad-839f-4c45-9efa-a217b029b783",
+                      "id": "3a6609d2-31d4-4ca6-a5a4-65166298b559",
                       "name": "Authentication required",
                       "originalRequest": {
                         "url": {
@@ -695,7 +695,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "04ac89d8-d10b-412b-a8d3-5792ab783e5c",
+                      "id": "2782efb6-44ac-4abf-9469-48c6b09cec68",
                       "name": "Tournament not found",
                       "originalRequest": {
                         "url": {
@@ -745,7 +745,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "af231a1c-38e6-44c8-86d0-9e51c6e61277",
+                      "id": "bab28598-a165-4591-bdc4-363f8d369bcf",
                       "name": "Lifecycle violation (e.g. locking a COMPLETED tournament)",
                       "originalRequest": {
                         "url": {
@@ -801,7 +801,7 @@
                   }
                 },
                 {
-                  "id": "383551c2-8354-4ad0-b2d4-60c94bc85a1c",
+                  "id": "11e7db33-8fbc-42d2-8ce1-8ebefd5fe5e2",
                   "name": "Settle a tournament and pay out winners",
                   "request": {
                     "name": "Settle a tournament and pay out winners",
@@ -843,7 +843,7 @@
                   },
                   "response": [
                     {
-                      "id": "2ba65973-e1a8-41e0-97f2-d8257908289b",
+                      "id": "238c8d08-d0d7-4a78-9d09-612f919d64c2",
                       "name": "Settlement completed with winner allocations",
                       "originalRequest": {
                         "url": {
@@ -893,7 +893,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "1fe3bee1-6819-473f-af2e-d3911b54fc3a",
+                      "id": "220e20e2-bfb7-452b-8fad-7cd365814ecd",
                       "name": "Authentication required",
                       "originalRequest": {
                         "url": {
@@ -943,7 +943,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "b4e625ec-4dba-470f-873a-23405e42e4fa",
+                      "id": "a1884b65-c3bd-4b75-8081-f31f83e1b443",
                       "name": "Tournament not found",
                       "originalRequest": {
                         "url": {
@@ -993,7 +993,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "69ddcf04-6b94-4eef-bf03-a905846f4b7d",
+                      "id": "2bd8eded-baf7-4fd6-b266-324e36dbf776",
                       "name": "Lifecycle violation (e.g. settling an un-locked tournament)",
                       "originalRequest": {
                         "url": {
@@ -1049,7 +1049,7 @@
                   }
                 },
                 {
-                  "id": "81a2d756-2a4d-4923-a4d3-f854a032c33e",
+                  "id": "ac703da6-901f-4e13-8d26-3e53339be6e1",
                   "name": "Cancel a tournament",
                   "request": {
                     "name": "Cancel a tournament",
@@ -1091,7 +1091,7 @@
                   },
                   "response": [
                     {
-                      "id": "92c748ba-d589-41b4-a665-2558b021a80b",
+                      "id": "de550a28-7586-4d4c-b0a1-d41ec1bd27f3",
                       "name": "Tournament cancelled",
                       "originalRequest": {
                         "url": {
@@ -1141,7 +1141,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "ecca14bb-b932-4ec2-b850-7aa096eaccaa",
+                      "id": "1564bce9-a403-4808-be27-b4b09e1e4b7f",
                       "name": "Authentication required",
                       "originalRequest": {
                         "url": {
@@ -1191,7 +1191,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "38ea8027-9236-4671-a7a2-d824023a4ad8",
+                      "id": "32d80c48-356e-4211-87eb-f61aeabaebdf",
                       "name": "Tournament not found",
                       "originalRequest": {
                         "url": {
@@ -1241,7 +1241,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "5504e19f-0a8d-4d3a-b532-c91b686b021a",
+                      "id": "eb4f657b-c0ab-45d6-b72b-04328c815229",
                       "name": "Lifecycle violation (e.g. cancelling a COMPLETED tournament)",
                       "originalRequest": {
                         "url": {
@@ -1303,7 +1303,7 @@
           "event": []
         },
         {
-          "id": "0f0c9550-5252-4b5d-9fde-8aaf034098a3",
+          "id": "52b12e88-f9cb-4861-bd6b-c12ed2b098c7",
           "name": "Platform statistics",
           "request": {
             "name": "Platform statistics",
@@ -1333,7 +1333,7 @@
           },
           "response": [
             {
-              "id": "63ee73ad-edb5-4d98-9f0f-964528ec0393",
+              "id": "d8cfce37-dabf-46d5-8ef7-94167d54bc8a",
               "name": "Platform stats",
               "originalRequest": {
                 "url": {
@@ -1369,7 +1369,7 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "c64ee065-fcf5-4caf-ba99-d1cd6dfec25f",
+              "id": "f0737be7-e328-477b-8b63-05e36d628c41",
               "name": "Failed to retrieve stats",
               "originalRequest": {
                 "url": {
@@ -1405,11 +1405,11 @@
           }
         },
         {
-          "id": "6a41664a-8637-4f6b-b8fe-c245ba19514a",
+          "id": "0ecc6919-7dc4-4278-8d7a-3ab647a7ff44",
           "name": "rounds",
           "item": [
             {
-              "id": "bf74a114-68a8-41ae-8b44-fa2896c9482c",
+              "id": "eb855d58-39dc-45db-b949-9bd64afedc1b",
               "name": "List active prediction rounds",
               "request": {
                 "name": "List active prediction rounds",
@@ -1433,7 +1433,7 @@
               },
               "response": [
                 {
-                  "id": "41a988d2-8445-4fec-b276-bc5aa13b2737",
+                  "id": "6bf0201b-6256-4be6-93e5-0141b58c2a99",
                   "name": "Active rounds with source metadata",
                   "originalRequest": {
                     "url": {
@@ -1469,7 +1469,7 @@
               }
             },
             {
-              "id": "4dd30405-9d43-4652-b264-b95b2daab283",
+              "id": "c1e02c4e-8d5b-462f-befd-1b684ae841b8",
               "name": "Start a new prediction round",
               "request": {
                 "name": "Start a new prediction round",
@@ -1521,7 +1521,7 @@
               },
               "response": [
                 {
-                  "id": "1105cbec-2059-48df-a85e-0f32efdcff6b",
+                  "id": "c8ec7f8c-d7ba-46bf-a296-5c0082374fc6",
                   "name": "Round started",
                   "originalRequest": {
                     "url": {
@@ -1569,12 +1569,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"success\": true,\n  \"round\": {\n    \"id\": \"39817a57-03b3-de6f-173c-fefdf8f93c20\",\n    \"mode\": \"UP_DOWN\",\n    \"status\": \"RESOLVED\",\n    \"startTime\": \"1984-07-23T16:09:00.851Z\",\n    \"endTime\": \"1988-12-09T08:14:04.316Z\",\n    \"startPrice\": \"string\",\n    \"priceRanges\": [\n      {\n        \"min\": 9846.483282049909,\n        \"max\": 3413.2558827596426\n      },\n      {\n        \"min\": 7384.732303728503,\n        \"max\": 8324.821643973293\n      }\n    ]\n  }\n}",
+                  "body": "{\n  \"success\": true,\n  \"round\": {\n    \"id\": \"bc81ae9d-f997-d4ad-194c-29052af6a7f0\",\n    \"mode\": \"LEGENDS\",\n    \"status\": \"LOCKED\",\n    \"startTime\": \"2003-03-07T09:46:07.668Z\",\n    \"endTime\": \"1987-01-11T15:58:49.599Z\",\n    \"startPrice\": \"string\",\n    \"priceRanges\": [\n      {\n        \"min\": 4813.347245957844,\n        \"max\": 1268.250887585699\n      },\n      {\n        \"min\": 3167.6222873188763,\n        \"max\": 9864.152695175182\n      }\n    ]\n  }\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "db292b89-fbb0-499d-8488-55a13c7aeae3",
+                  "id": "5bf72fae-bcbc-4357-834b-95f4b15618e4",
                   "name": "Validation error (bad mode, non-positive price/duration, overlapping LEGENDS ranges)",
                   "originalRequest": {
                     "url": {
@@ -1627,7 +1627,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "e32eed0d-6f22-4fe7-906c-fda6fd957c1c",
+                  "id": "55b79a79-29b4-4365-b455-ef10239ee44d",
                   "name": "Missing or invalid JWT",
                   "originalRequest": {
                     "url": {
@@ -1680,7 +1680,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "59140f5e-8dfe-489f-97fc-610cfa44b48b",
+                  "id": "028e4a37-4bca-4c63-97b9-73ce855df262",
                   "name": "Authenticated but not an Admin",
                   "originalRequest": {
                     "url": {
@@ -1733,7 +1733,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "47eab120-f7b0-496f-917b-a2b12e02e620",
+                  "id": "ddfe58ba-f667-4753-b246-e81cb654f327",
                   "name": "Conflict - an active round already exists",
                   "originalRequest": {
                     "url": {
@@ -1786,7 +1786,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "50446442-fe79-43b4-a717-c3fa158c3b2e",
+                  "id": "e5c38a13-8d18-45c1-8687-a63280d5a15c",
                   "name": "Too many round-start requests from this IP",
                   "originalRequest": {
                     "url": {
@@ -1833,7 +1833,7 @@
                       "disabled": false,
                       "description": "Seconds to wait before retrying",
                       "key": "Retry-After",
-                      "value": "7922"
+                      "value": "1732"
                     },
                     {
                       "key": "Content-Type",
@@ -1851,11 +1851,11 @@
               }
             },
             {
-              "id": "cbb63927-fc21-4193-a85a-9c24819fbb53",
+              "id": "62e66681-3086-4ead-ae24-2b287deb35cd",
               "name": "{id}",
               "item": [
                 {
-                  "id": "3dfde635-0028-4d1d-a3f5-a67fa49a8710",
+                  "id": "9dca6ab4-f513-4e0d-a610-d8b39356cf21",
                   "name": "Get a round by ID",
                   "request": {
                     "name": "Get a round by ID",
@@ -1885,7 +1885,7 @@
                   },
                   "response": [
                     {
-                      "id": "41711d06-3b51-42e0-92fb-9d4dbcfc537e",
+                      "id": "499eef97-d851-408b-b564-c888cacc9db7",
                       "name": "Round found",
                       "originalRequest": {
                         "url": {
@@ -1924,7 +1924,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "a89ca7a8-8137-4b34-83b9-9154502d434a",
+                      "id": "5c3ef24f-952a-4b4a-afb1-8c5560dba492",
                       "name": "Round not found",
                       "originalRequest": {
                         "url": {
@@ -1969,7 +1969,7 @@
                   }
                 },
                 {
-                  "id": "202b0cfe-6bbb-4727-931c-1b4d6d06ceee",
+                  "id": "635c58f9-5b28-4f72-a2e9-5aaf19983184",
                   "name": "Place a bet on a specific round",
                   "request": {
                     "name": "Place a bet on a specific round",
@@ -2019,7 +2019,7 @@
                   },
                   "response": [
                     {
-                      "id": "57b090d6-c770-425c-962a-26b01e3c19ab",
+                      "id": "4a563f61-438e-4530-8834-1a5963fc68d0",
                       "name": "Bet recorded (stub) or placed on-chain",
                       "originalRequest": {
                         "url": {
@@ -2075,7 +2075,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "55cd3e38-cb44-4668-b85d-772d9fcdd086",
+                      "id": "6774d091-0d6e-431d-84a9-ba1c4a4f996f",
                       "name": "Validation error, or round mode does not match the bet kind",
                       "originalRequest": {
                         "url": {
@@ -2131,7 +2131,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "60e57e98-3791-4bc4-b3f9-0f93b898824d",
+                      "id": "4bb044fc-e99d-4e25-ab4b-d199e907ba2b",
                       "name": "Missing or invalid JWT",
                       "originalRequest": {
                         "url": {
@@ -2187,7 +2187,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "b05c1138-0c06-4976-89fe-1e21caee3af3",
+                      "id": "f9858ef0-6764-4add-9b75-fbef48bb077d",
                       "name": "Wallet address mismatch",
                       "originalRequest": {
                         "url": {
@@ -2243,7 +2243,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "82273aa9-7e7d-4d21-96b0-af11e1dfc262",
+                      "id": "bb2e9083-6e29-4ea0-82f4-3656fc80f018",
                       "name": "Round not found",
                       "originalRequest": {
                         "url": {
@@ -2299,7 +2299,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "5000fa46-b528-4cf8-bec7-e347603fa537",
+                      "id": "cdaccd0b-3790-414c-905d-98eb4dd19c72",
                       "name": "Idempotency key conflict",
                       "originalRequest": {
                         "url": {
@@ -2361,7 +2361,7 @@
                   }
                 },
                 {
-                  "id": "cd11831a-0433-4f7a-987a-612f010268af",
+                  "id": "3ccc435e-31a9-4227-a016-b35b46b1bcba",
                   "name": "Resolve a round with the final price",
                   "request": {
                     "name": "Resolve a round with the final price",
@@ -2418,7 +2418,7 @@
                   },
                   "response": [
                     {
-                      "id": "37b1935e-d0a5-4cd5-b48f-f8a16010ed10",
+                      "id": "19beb816-ca94-4b95-b31b-05638429aef2",
                       "name": "Round resolved",
                       "originalRequest": {
                         "url": {
@@ -2476,7 +2476,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "a1da9337-7fa1-4451-b8f5-cd87fa6b04c2",
+                      "id": "5eaa8e50-a371-4462-8c72-ee99793d6b80",
                       "name": "Validation error",
                       "originalRequest": {
                         "url": {
@@ -2534,7 +2534,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "a11d8031-dd7d-470c-b639-bc591cfcb823",
+                      "id": "5ec87234-6c5c-483f-a39f-7b986ee8881f",
                       "name": "Unauthorized",
                       "originalRequest": {
                         "url": {
@@ -2592,7 +2592,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "eddfcb35-282b-4edb-83f2-c375bf0c7cbb",
+                      "id": "7a902b63-09b8-41e4-9e32-534e79bc905b",
                       "name": "Forbidden",
                       "originalRequest": {
                         "url": {
@@ -2650,7 +2650,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "335cb60f-3ee6-48da-baa4-ff35bfb96c64",
+                      "id": "92eebcde-dc76-4894-824e-61d61c1de620",
                       "name": "Round not found",
                       "originalRequest": {
                         "url": {
@@ -2714,7 +2714,7 @@
                   }
                 },
                 {
-                  "id": "91bfb5c0-e8a6-468f-b1ca-b2dde4ca324a",
+                  "id": "3dcc271b-1074-425b-b0a5-ef114dba6f30",
                   "name": "Cancel a round and refund its participants",
                   "request": {
                     "name": "Cancel a round and refund its participants",
@@ -2762,7 +2762,7 @@
                   },
                   "response": [
                     {
-                      "id": "5c4b5eea-b114-4819-91bf-18cb9a1b5ab4",
+                      "id": "5a7645e3-2d9f-4016-81a1-98b66706833e",
                       "name": "Round cancelled (or already cancelled)",
                       "originalRequest": {
                         "url": {
@@ -2811,12 +2811,12 @@
                           "value": "application/json"
                         }
                       ],
-                      "body": "{\n  \"success\": true,\n  \"outcome\": \"updated\",\n  \"refundedCount\": 3352,\n  \"refundedTotal\": \"string\",\n  \"round\": {}\n}",
+                      "body": "{\n  \"success\": true,\n  \"outcome\": \"already_cancelled\",\n  \"refundedCount\": 7715,\n  \"refundedTotal\": \"string\",\n  \"round\": {}\n}",
                       "cookie": [],
                       "_postman_previewlanguage": "json"
                     },
                     {
-                      "id": "e3f8da95-c6f8-46ab-ad40-260baed775c5",
+                      "id": "007a677a-4540-4648-aeb9-ca2b0f078f0a",
                       "name": "Missing or invalid JWT",
                       "originalRequest": {
                         "url": {
@@ -2866,7 +2866,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "de053d21-1de1-4780-8607-2717b4c6fdb9",
+                      "id": "c3e5b07d-c538-4b84-909d-310b8965da1f",
                       "name": "Forbidden - caller is not an Admin",
                       "originalRequest": {
                         "url": {
@@ -2916,7 +2916,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "e3fbc603-48d4-4b79-8a39-b67f119b0928",
+                      "id": "213d75d9-70d8-425a-832f-065b3b8eab1a",
                       "name": "Round not found",
                       "originalRequest": {
                         "url": {
@@ -2966,7 +2966,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "31c2eafd-975b-4e9a-b755-13c41b04be2f",
+                      "id": "aa77785a-13b9-4de1-895e-a6813f131c1b",
                       "name": "Conflict - round is already resolved or not cancellable",
                       "originalRequest": {
                         "url": {
@@ -3022,7 +3022,7 @@
                   }
                 },
                 {
-                  "id": "91f0a21e-82d5-4db6-9a43-45ae2cd4d5a4",
+                  "id": "f3278db5-44fb-4966-b9d2-b9315facb92b",
                   "name": "Simulate a round resolution (Non-Production QA Endpoint)",
                   "request": {
                     "name": "Simulate a round resolution (Non-Production QA Endpoint)",
@@ -3083,7 +3083,7 @@
                   },
                   "response": [
                     {
-                      "id": "064b1f20-47ce-43f4-9ee8-09510a99c6bd",
+                      "id": "b130fdb8-8b9c-4c26-88ca-dfbba5449966",
                       "name": "Simulation results",
                       "originalRequest": {
                         "url": {
@@ -3140,12 +3140,12 @@
                           "value": "application/json"
                         }
                       ],
-                      "body": "{\n  \"success\": true,\n  \"roundId\": \"string\",\n  \"simulatedPrice\": 9496.458480567811,\n  \"mode\": \"LEGENDS\",\n  \"startPrice\": 7118.245279579971,\n  \"winningSide\": \"UP\",\n  \"winningRange\": {\n    \"min\": 3589.825884830816,\n    \"max\": 6395.376241813865\n  },\n  \"predictions\": [\n    {\n      \"won\": false,\n      \"payout\": 992.7534604699017,\n      \"amount\": 3715.1263136795856,\n      \"side\": \"DOWN\"\n    },\n    {\n      \"won\": true,\n      \"payout\": 5042.303065116749,\n      \"amount\": 9608.148199567684,\n      \"side\": \"UP\"\n    }\n  ],\n  \"summary\": {\n    \"totalPredictions\": 6634,\n    \"winners\": 4167,\n    \"losers\": 3680,\n    \"refunded\": 6441,\n    \"totalPayout\": 7312.074584431448\n  }\n}",
+                      "body": "{\n  \"success\": true,\n  \"roundId\": \"string\",\n  \"simulatedPrice\": 8291.35675344742,\n  \"mode\": \"LEGENDS\",\n  \"startPrice\": \"string\",\n  \"winningSide\": \"UP\",\n  \"winningRange\": {\n    \"min\": 7763.3164484001445,\n    \"max\": 6545.889533638779\n  },\n  \"predictions\": [\n    {\n      \"won\": true,\n      \"payout\": \"string\",\n      \"amount\": \"string\",\n      \"side\": \"UP\"\n    },\n    {\n      \"won\": true,\n      \"payout\": \"string\",\n      \"amount\": \"string\",\n      \"side\": \"DOWN\"\n    }\n  ],\n  \"summary\": {\n    \"totalPredictions\": 8356,\n    \"winners\": 8113,\n    \"losers\": 1299,\n    \"refunded\": 2859,\n    \"totalPayout\": 8009.080312486645\n  }\n}",
                       "cookie": [],
                       "_postman_previewlanguage": "json"
                     },
                     {
-                      "id": "80d02ffc-0cca-4309-b0c7-6e52959e8659",
+                      "id": "72d7d668-a735-4747-8d56-a2c6d9ae6c32",
                       "name": "Validation error - finalPrice missing",
                       "originalRequest": {
                         "url": {
@@ -3203,7 +3203,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "8413cd3e-f732-40af-b792-177aefe086ac",
+                      "id": "af735e38-5a40-492e-858f-1ef7788c2b46",
                       "name": "Unauthorized - missing or invalid bearer token",
                       "originalRequest": {
                         "url": {
@@ -3261,7 +3261,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "82f33402-966f-4737-a24f-68bbf62d2bc1",
+                      "id": "9d439a11-db10-4b63-9f8f-e8d6def21f9d",
                       "name": "Forbidden - simulation disabled (ENABLE_SIMULATION=false) or caller is not an admin",
                       "originalRequest": {
                         "url": {
@@ -3319,7 +3319,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "72358b0f-b8fd-4ef9-8266-b5374fc43d9d",
+                      "id": "b64a159f-1809-4c3f-a5a4-761ba1c466bb",
                       "name": "Round not found",
                       "originalRequest": {
                         "url": {
@@ -3389,7 +3389,7 @@
           "event": []
         },
         {
-          "id": "0d550ace-cfdf-46b1-a93c-a2b317470798",
+          "id": "b07e2149-c57d-4114-8a84-6894aa304f06",
           "name": "Multi-asset USD prices (BTC, ETH, XLM)",
           "request": {
             "name": "Multi-asset USD prices (BTC, ETH, XLM)",
@@ -3419,7 +3419,7 @@
           },
           "response": [
             {
-              "id": "722e5afa-822a-4218-b7ac-3b7607c29e69",
+              "id": "d24ac7f0-f09a-4ac1-a398-9dba601bc8b3",
               "name": "Current market prices in the success envelope",
               "originalRequest": {
                 "url": {
@@ -3455,7 +3455,7 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "abb6051e-30ff-4f7c-8bab-a7b33ba34fcb",
+              "id": "1db1be4d-8378-4710-9c08-ecddb6ed566e",
               "name": "Price service unavailable (no cache and upstream failed)",
               "originalRequest": {
                 "url": {
@@ -3497,7 +3497,7 @@
           }
         },
         {
-          "id": "e47b04f6-e223-4188-b477-1b2535c7c8be",
+          "id": "eea5bf54-b021-4d5b-b9eb-bf5b6a6c7a7a",
           "name": "Single-asset XLM oracle price",
           "request": {
             "name": "Single-asset XLM oracle price",
@@ -3527,7 +3527,7 @@
           },
           "response": [
             {
-              "id": "f34bc38a-7bd8-4f12-b01e-690a4bd2bc2e",
+              "id": "eff21070-c184-4392-9c9d-91d4e4a73454",
               "name": "Current XLM oracle price snapshot",
               "originalRequest": {
                 "url": {
@@ -3569,11 +3569,11 @@
           }
         },
         {
-          "id": "0083d534-a454-4790-93e2-6c25ec57be42",
+          "id": "e00b0db5-e8dc-412d-bbce-840d19642cf9",
           "name": "predictions",
           "item": [
             {
-              "id": "363f43b9-6f34-4cb8-834b-b17328544a21",
+              "id": "f6c49278-d9d8-46f4-b9f0-9e696cd11c05",
               "name": "Submit a prediction",
               "request": {
                 "name": "Submit a prediction",
@@ -3631,7 +3631,7 @@
               },
               "response": [
                 {
-                  "id": "8f6751fd-c1e2-4885-9f09-843ea0d949de",
+                  "id": "8aea817a-f52e-4eeb-b2d2-9ae373628320",
                   "name": "Prediction submitted",
                   "originalRequest": {
                     "url": {
@@ -3686,7 +3686,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "23fb7991-99e7-408c-837f-3f0180229c78",
+                  "id": "c4f951f2-c89d-48db-b560-01e2718af9cb",
                   "name": "Idempotency key reused with a different request body",
                   "originalRequest": {
                     "url": {
@@ -3751,7 +3751,7 @@
               }
             },
             {
-              "id": "50c3eacf-d088-4ea3-830e-fc38a7937eb0",
+              "id": "02b78b0f-8bde-4f6a-acf6-9d9ebda10763",
               "name": "Submit multiple predictions at once",
               "request": {
                 "name": "Submit multiple predictions at once",
@@ -3803,7 +3803,7 @@
               },
               "response": [
                 {
-                  "id": "2ce979ef-9c39-4835-b6de-1a8226cfa098",
+                  "id": "817842e4-a3af-461e-ad2b-756a2eea8090",
                   "name": "Batch processed. Per-item outcomes are returned even when some (or all) predictions fail; the HTTP status stays 200.",
                   "originalRequest": {
                     "url": {
@@ -3851,12 +3851,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"success\": false,\n  \"results\": [\n    {\n      \"index\": 6864,\n      \"success\": true,\n      \"prediction\": {},\n      \"error\": \"string\"\n    },\n    {\n      \"index\": 9672,\n      \"success\": false,\n      \"prediction\": {},\n      \"error\": \"string\"\n    }\n  ]\n}",
+                  "body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"index\": 5019,\n      \"success\": true,\n      \"prediction\": {},\n      \"error\": \"string\"\n    },\n    {\n      \"index\": 3712,\n      \"success\": false,\n      \"prediction\": {},\n      \"error\": \"string\"\n    }\n  ]\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "98e5381b-7bed-41d8-8ea5-467ed0c8e3b6",
+                  "id": "5939afe3-08eb-4bb7-a402-b2f1ab76faae",
                   "name": "Too many batch requests",
                   "originalRequest": {
                     "url": {
@@ -3915,7 +3915,7 @@
               }
             },
             {
-              "id": "bb6c2aeb-c20d-479b-b2c0-26e0c224baa7",
+              "id": "6be6a7c5-89d6-4ecb-abd3-352d926bf215",
               "name": "Get user predictions",
               "request": {
                 "name": "Get user predictions",
@@ -3945,7 +3945,7 @@
               },
               "response": [
                 {
-                  "id": "438484ec-6eb4-48f4-8c85-9fce989ee815",
+                  "id": "39406e76-def5-4101-b7b4-b5bdd34c1ce0",
                   "name": "List of predictions",
                   "originalRequest": {
                     "url": {
@@ -3992,7 +3992,7 @@
               }
             },
             {
-              "id": "e5f672cf-9915-4d89-aa49-7a22d4ba0f51",
+              "id": "88728796-8de2-42b2-a962-bb9c1269edec",
               "name": "Get predictions for a round",
               "request": {
                 "name": "Get predictions for a round",
@@ -4023,7 +4023,7 @@
               },
               "response": [
                 {
-                  "id": "87f32e27-b4b9-4060-8422-531c129c7cc0",
+                  "id": "1617a1ea-fb2f-436d-8fd1-822ef350a8d0",
                   "name": "List of predictions",
                   "originalRequest": {
                     "url": {
@@ -4072,7 +4072,7 @@
           "event": []
         },
         {
-          "id": "3f16178f-de8a-42c8-a119-b60a695c962c",
+          "id": "3c1827f9-a874-4418-85bd-d3d3462d07e7",
           "name": "Get paginated notifications",
           "request": {
             "name": "Get paginated notifications",
@@ -4128,7 +4128,7 @@
           },
           "response": [
             {
-              "id": "f08cd23c-889b-4de9-808f-5275d8cd76f3",
+              "id": "fbc312a6-ebad-4404-b96f-4bc2d6612acd",
               "name": "Notifications page",
               "originalRequest": {
                 "url": {
@@ -4185,7 +4185,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "bb85ab24-05c2-497a-ad68-729787a0c7b6",
+              "id": "317e0f8f-59b3-4ea1-a3f5-c9beda9a368f",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -4242,7 +4242,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "491cc6e1-6a6d-4644-b697-33e9577cdf1f",
+              "id": "a87a343a-f817-44e4-81b7-529a5f7e60d2",
               "name": "Unauthorized",
               "originalRequest": {
                 "url": {
@@ -4305,11 +4305,11 @@
           }
         },
         {
-          "id": "baef293d-ef1a-4094-b07d-f5c751cc881f",
+          "id": "c2bbca72-24c8-40fc-99a7-c076478e5f72",
           "name": "leaderboard",
           "item": [
             {
-              "id": "4e2d0624-3e2f-412e-8ace-2a7ddf49c862",
+              "id": "09bc0027-e745-4037-a69b-08958478b99e",
               "name": "Get the global leaderboard",
               "request": {
                 "name": "Get the global leaderboard",
@@ -4358,7 +4358,7 @@
               },
               "response": [
                 {
-                  "id": "a12324ea-c2b1-47e2-93ee-7f3bb38d462c",
+                  "id": "04e8d0f6-d3d4-4893-9e49-55be08c9421b",
                   "name": "Leaderboard payload",
                   "originalRequest": {
                     "url": {
@@ -4402,12 +4402,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"leaderboard\": [\n    {\n      \"rank\": 9123,\n      \"userId\": \"string\",\n      \"walletAddress\": \"string\",\n      \"totalEarnings\": \"1000.33333333\",\n      \"totalPredictions\": 4918,\n      \"accuracy\": 3521.763243808237,\n      \"modeStats\": {\n        \"upDown\": {\n          \"wins\": 6698,\n          \"losses\": 3052,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 5777.953181124832\n        },\n        \"legends\": {\n          \"wins\": 7493,\n          \"losses\": 4508,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 8324.222858974848\n        }\n      }\n    },\n    {\n      \"rank\": 2214,\n      \"userId\": \"string\",\n      \"walletAddress\": \"string\",\n      \"totalEarnings\": \"1000.33333333\",\n      \"totalPredictions\": 8481,\n      \"accuracy\": 895.8740130364451,\n      \"modeStats\": {\n        \"upDown\": {\n          \"wins\": 1449,\n          \"losses\": 4349,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 5728.19334071622\n        },\n        \"legends\": {\n          \"wins\": 6793,\n          \"losses\": 4928,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 5370.870206888052\n        }\n      }\n    }\n  ],\n  \"totalUsers\": 5078.627290343329,\n  \"lastUpdated\": \"string\",\n  \"userPosition\": {\n    \"rank\": 1155,\n    \"userId\": \"string\",\n    \"walletAddress\": \"string\",\n    \"totalEarnings\": \"1000.33333333\",\n    \"totalPredictions\": 3067,\n    \"accuracy\": 4689.767190699166,\n    \"modeStats\": {\n      \"upDown\": {\n        \"wins\": 6891,\n        \"losses\": 419,\n        \"earnings\": \"1000.33333333\",\n        \"accuracy\": 5210.420162118296\n      },\n      \"legends\": {\n        \"wins\": 5732,\n        \"losses\": 464,\n        \"earnings\": \"1000.33333333\",\n        \"accuracy\": 5534.943137646372\n      }\n    }\n  }\n}",
+                  "body": "{\n  \"leaderboard\": [\n    {\n      \"rank\": 701,\n      \"userId\": \"string\",\n      \"walletAddress\": \"string\",\n      \"totalEarnings\": \"1000.33333333\",\n      \"totalPredictions\": 1917,\n      \"accuracy\": 4123.406325868258,\n      \"modeStats\": {\n        \"upDown\": {\n          \"wins\": 3404,\n          \"losses\": 7807,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 8088.516832407429\n        },\n        \"legends\": {\n          \"wins\": 7919,\n          \"losses\": 9686,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 2628.904630293246\n        }\n      }\n    },\n    {\n      \"rank\": 6512,\n      \"userId\": \"string\",\n      \"walletAddress\": \"string\",\n      \"totalEarnings\": \"1000.33333333\",\n      \"totalPredictions\": 4703,\n      \"accuracy\": 6165.473540438255,\n      \"modeStats\": {\n        \"upDown\": {\n          \"wins\": 6133,\n          \"losses\": 4849,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 401.2886232350266\n        },\n        \"legends\": {\n          \"wins\": 7179,\n          \"losses\": 965,\n          \"earnings\": \"1000.33333333\",\n          \"accuracy\": 3666.375779910571\n        }\n      }\n    }\n  ],\n  \"totalUsers\": 484.6850788926904,\n  \"lastUpdated\": \"string\",\n  \"userPosition\": {\n    \"rank\": 2194,\n    \"userId\": \"string\",\n    \"walletAddress\": \"string\",\n    \"totalEarnings\": \"1000.33333333\",\n    \"totalPredictions\": 3028,\n    \"accuracy\": 7686.183818269075,\n    \"modeStats\": {\n      \"upDown\": {\n        \"wins\": 9013,\n        \"losses\": 7308,\n        \"earnings\": \"1000.33333333\",\n        \"accuracy\": 498.8398067963784\n      },\n      \"legends\": {\n        \"wins\": 9833,\n        \"losses\": 4877,\n        \"earnings\": \"1000.33333333\",\n        \"accuracy\": 4262.5236671656185\n      }\n    }\n  }\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "9868cb26-2187-4660-b3e1-61fc5cf523bf",
+                  "id": "20dcdbcf-ee65-45a8-96e2-a86ea452abda",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -4450,7 +4450,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "6be7286b-fb17-4466-a8a0-7c0a063fc2fa",
+                  "id": "318d2470-2d12-44fb-9123-0875e683decf",
                   "name": "Internal server error",
                   "originalRequest": {
                     "url": {
@@ -4499,7 +4499,7 @@
               }
             },
             {
-              "id": "80e1d6ad-d69c-41ea-82e7-7b0073ac789d",
+              "id": "b2c96723-3daa-4499-ad9c-d838372eaaef",
               "name": "Get leaderboard positions for multiple users",
               "request": {
                 "name": "Get leaderboard positions for multiple users",
@@ -4551,7 +4551,7 @@
               },
               "response": [
                 {
-                  "id": "58f9703a-7e70-40fe-bbbb-c6e242c8c9c8",
+                  "id": "3e977e02-273b-4bc9-8b4e-e8fbbd36c5f3",
                   "name": "Batch user positions",
                   "originalRequest": {
                     "url": {
@@ -4604,7 +4604,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "fea53926-c16a-41a4-83b0-94dc9c8c91bf",
+                  "id": "7e88ea5f-e7cb-4a00-8787-fcf3272c3c13",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -4657,7 +4657,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "24d15080-cc86-4ed5-96e3-5d47b406f12e",
+                  "id": "f0729281-d366-42d1-9370-c63644740cc0",
                   "name": "Unauthorized",
                   "originalRequest": {
                     "url": {
@@ -4710,7 +4710,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "f2c269b3-77c2-4704-8f7d-b9ebbe3ce3bc",
+                  "id": "5321b052-ded1-4f8c-afba-548809646bd9",
                   "name": "Internal server error",
                   "originalRequest": {
                     "url": {
@@ -4772,7 +4772,7 @@
           "event": []
         },
         {
-          "id": "2e186030-83e1-4e65-a4c3-a087aa623d52",
+          "id": "eab266aa-c38c-4e0b-a1b2-24b508efbe92",
           "name": "Lightweight hackathon health check",
           "request": {
             "name": "Lightweight hackathon health check",
@@ -4793,7 +4793,7 @@
           },
           "response": [
             {
-              "id": "7f9254de-c192-42f3-a971-a5f20ab79501",
+              "id": "05772a89-9f5c-4a1e-8640-42f55acb67ed",
               "name": "Process and dependency status",
               "originalRequest": {
                 "url": {
@@ -4829,7 +4829,7 @@
           }
         },
         {
-          "id": "c6d02c59-964a-4e64-90e8-c5ee1d07f705",
+          "id": "963b28a7-6686-47db-a7e5-406b5711a577",
           "name": "Backend error code catalog (#196)",
           "request": {
             "name": "Backend error code catalog (#196)",
@@ -4859,7 +4859,7 @@
           },
           "response": [
             {
-              "id": "dd23e31f-624b-4911-a9cc-f97691610446",
+              "id": "423edfde-0424-45b0-babc-3d64971e9200",
               "name": "Catalog of error codes",
               "originalRequest": {
                 "url": {
@@ -4890,7 +4890,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"entries\": [\n    {\n      \"code\": \"string\",\n      \"status\": 7342,\n      \"errorClass\": \"string\",\n      \"description\": \"string\"\n    },\n    {\n      \"code\": \"string\",\n      \"status\": 9932,\n      \"errorClass\": \"string\",\n      \"description\": \"string\"\n    }\n  ]\n}",
+              "body": "{\n  \"entries\": [\n    {\n      \"code\": \"string\",\n      \"status\": 4475,\n      \"errorClass\": \"string\",\n      \"description\": \"string\"\n    },\n    {\n      \"code\": \"string\",\n      \"status\": 5508,\n      \"errorClass\": \"string\",\n      \"description\": \"string\"\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -4901,7 +4901,7 @@
           }
         },
         {
-          "id": "c8c382e4-e5e1-4307-94f0-2e1e7538ebfe",
+          "id": "bf61c012-3d6b-4166-b9e7-b6e33c40f453",
           "name": "Get educational guides",
           "request": {
             "name": "Get educational guides",
@@ -4932,7 +4932,7 @@
           },
           "response": [
             {
-              "id": "7c050b6d-067e-4d88-aa18-9c7d3c4f2f10",
+              "id": "0cf228d3-0518-4b2b-8c5b-7b7920441c78",
               "name": "Education guides",
               "originalRequest": {
                 "url": {
@@ -4969,7 +4969,7 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "6ed9ab73-3ec8-460c-a6df-81b270e89e12",
+              "id": "717e91cd-06a6-4c44-a628-2a613ee2fe4f",
               "name": "Internal server error",
               "originalRequest": {
                 "url": {
@@ -5012,16 +5012,16 @@
           }
         },
         {
-          "id": "613e564f-d376-400c-bd33-33b355f872f6",
+          "id": "30248f11-4a13-45aa-8f47-9cdf764470ae",
           "name": "chat",
           "item": [
             {
-              "id": "b1e727c2-f658-40d4-84b6-82a41c79daf3",
+              "id": "1174ae88-7304-4c01-97f5-3e66d7ad9e2a",
               "name": "Send a chat message",
               "request": {
                 "name": "Send a chat message",
                 "description": {
-                  "content": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n",
+                  "content": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n\nOperators can disable public writes with `ENABLE_CHAT_WRITE=false`.\nEvery write then returns **503** with code `CHAT_WRITE_DISABLED` while\nhistory reads on `GET /api/chat/history` keep working.\n",
                   "type": "text/plain"
                 },
                 "url": {
@@ -5068,7 +5068,7 @@
               },
               "response": [
                 {
-                  "id": "7c5889bb-1526-4cc3-ad1e-ea1c797a95b6",
+                  "id": "5d03e480-3b8d-44af-a12c-0b4b83f7fce1",
                   "name": "Message created",
                   "originalRequest": {
                     "url": {
@@ -5117,7 +5117,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "8f19e3ec-6ddf-456f-b207-c143935ee87f",
+                  "id": "7e8dff9f-cc36-4360-b3e4-c622c9b2c136",
                   "name": "Too many messages",
                   "originalRequest": {
                     "url": {
@@ -5168,6 +5168,59 @@
                   "body": "{\n  \"error\": \"AppError\",\n  \"message\": \"Too many requests from this IP, please try again after 15 minutes\",\n  \"code\": \"RATE_LIMIT_EXCEEDED\"\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
+                },
+                {
+                  "id": "9b0c387e-94df-4a6a-adce-8acd1eca09c9",
+                  "name": "Chat writes are disabled (ENABLE_CHAT_WRITE=false)",
+                  "originalRequest": {
+                    "url": {
+                      "path": [
+                        "api",
+                        "chat",
+                        "send"
+                      ],
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "query": [],
+                      "variable": []
+                    },
+                    "header": [
+                      {
+                        "description": {
+                          "content": "Added as a part of security scheme: bearer",
+                          "type": "text/plain"
+                        },
+                        "key": "Authorization",
+                        "value": "Bearer <token>"
+                      },
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
+                    "method": "POST",
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"content\": \"<string>\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Service Unavailable",
+                  "code": 503,
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"error\": \"ValidationError\",\n  \"message\": \"walletAddress is required\",\n  \"code\": \"VALIDATION_ERROR\",\n  \"details\": [\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    },\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    }\n  ]\n}",
+                  "cookie": [],
+                  "_postman_previewlanguage": "json"
                 }
               ],
               "event": [],
@@ -5176,7 +5229,7 @@
               }
             },
             {
-              "id": "3467f214-6534-4827-a109-01fb9edf2bda",
+              "id": "df3d90c3-020e-4c96-92b6-ebbb0d284d4f",
               "name": "Get chat history",
               "request": {
                 "name": "Get chat history",
@@ -5226,7 +5279,7 @@
               },
               "response": [
                 {
-                  "id": "35570483-46f2-46be-ba93-cea00356507e",
+                  "id": "cf7edd5f-0325-4c25-aabf-56736bc3f5f8",
                   "name": "Chat history page",
                   "originalRequest": {
                     "url": {
@@ -5276,7 +5329,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "872ebdf6-f4e5-42c1-b41f-5f51a3e7f4b5",
+                  "id": "8969f491-6c3c-41f2-a8e1-126927c0f728",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -5329,11 +5382,11 @@
           "event": []
         },
         {
-          "id": "bab79c2d-b824-4b92-b6ab-c30c22b35c03",
+          "id": "cf9bc46d-9ee8-48f5-97dd-00a5e9b85175",
           "name": "bets",
           "item": [
             {
-              "id": "6106496b-80b2-4ebc-b1cd-5a0b2306a5b3",
+              "id": "d58932ed-dc0c-4b05-bf93-9bad96ccb452",
               "name": "Submit an UP/DOWN bet (stub)",
               "request": {
                 "name": "Submit an UP/DOWN bet (stub)",
@@ -5384,7 +5437,7 @@
               },
               "response": [
                 {
-                  "id": "eec7080e-7ffe-4651-96ba-fff384310eac",
+                  "id": "5e59656b-30da-4642-af78-a57b550eaaf8",
                   "name": "Bet recorded (stub)",
                   "originalRequest": {
                     "url": {
@@ -5439,7 +5492,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "2bffbd85-b608-42df-bebd-81506a050e51",
+                  "id": "a82ab884-17f3-486a-8232-bbb0831b0b29",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -5494,7 +5547,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "24adfa41-f197-4273-976d-cce196a11cdb",
+                  "id": "493ab39b-eb13-4450-b334-286d3064c9ef",
                   "name": "Missing or invalid JWT",
                   "originalRequest": {
                     "url": {
@@ -5549,7 +5602,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "4330f229-8d5e-49e1-9661-fd5e0885e660",
+                  "id": "d5460e74-e531-4e76-9174-578d3ade6b67",
                   "name": "Idempotency key conflict",
                   "originalRequest": {
                     "url": {
@@ -5610,7 +5663,7 @@
               }
             },
             {
-              "id": "1c6bb024-290c-403a-b4c8-f285bda2d41b",
+              "id": "d007ea04-9df7-49a9-9a54-ae3c8891a0e7",
               "name": "Submit a Precision bet (stub)",
               "request": {
                 "name": "Submit a Precision bet (stub)",
@@ -5655,7 +5708,7 @@
               },
               "response": [
                 {
-                  "id": "a1c295d7-47b4-4998-9539-cc87ebe7afe2",
+                  "id": "28d2d69d-2de5-4807-9ed9-50d8dfd13aee",
                   "name": "Bet recorded (stub)",
                   "originalRequest": {
                     "url": {
@@ -5704,7 +5757,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "dc5ecaf1-0889-49bc-b5b3-081b810e65a8",
+                  "id": "f8290826-4517-45d3-b207-fa6d786b3125",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -5753,7 +5806,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "84de8834-4731-4b6f-9ccb-60977cc25b02",
+                  "id": "9ebc2a5d-1cc1-44c5-9154-a7a4a9d5bf18",
                   "name": "Missing or invalid JWT",
                   "originalRequest": {
                     "url": {
@@ -5808,7 +5861,7 @@
               }
             },
             {
-              "id": "f456e756-37c5-4f14-83bb-30ef2db4cbdf",
+              "id": "d2230960-1d27-4bb4-8535-ca5003186d77",
               "name": "Claim pending Soroban winnings",
               "request": {
                 "name": "Claim pending Soroban winnings",
@@ -5859,7 +5912,7 @@
               },
               "response": [
                 {
-                  "id": "15ff5ead-1f25-4ca9-974a-faa3d6b52227",
+                  "id": "f4b6819c-c733-4f3a-942f-533f1f69ee62",
                   "name": "Claim recorded or submitted on-chain",
                   "originalRequest": {
                     "url": {
@@ -5914,7 +5967,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "866bfafd-5cfd-433b-96a9-bd7450bcc49e",
+                  "id": "bb7419d6-701e-487c-bcf0-b84993fdf9a2",
                   "name": "Missing or invalid JWT",
                   "originalRequest": {
                     "url": {
@@ -5969,7 +6022,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "7cda19db-b609-4753-b1bc-cbbce6b328a4",
+                  "id": "455ca00b-8cac-4e4f-a007-9d68d19b7f71",
                   "name": "Wallet address mismatch",
                   "originalRequest": {
                     "url": {
@@ -6024,7 +6077,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "4afdc123-854b-4861-b367-796896f0531a",
+                  "id": "9fd364c6-6b00-42f3-9688-8baf7bfd64cc",
                   "name": "Idempotency key conflict",
                   "originalRequest": {
                     "url": {
@@ -6079,7 +6132,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "58f43cd8-052a-468c-b61f-e045d2e84ff5",
+                  "id": "3d621e57-897b-4c18-b7dc-58fd3c115abe",
                   "name": "No claimable winnings / invalid contract state",
                   "originalRequest": {
                     "url": {
@@ -6134,7 +6187,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "45d1869c-692a-4f34-aedc-f9547b7585ea",
+                  "id": "60a0e906-8120-4a47-8413-0277b81ebe0e",
                   "name": "Contract interaction failed",
                   "originalRequest": {
                     "url": {
@@ -6195,11 +6248,11 @@
               }
             },
             {
-              "id": "37537edf-cd17-4801-b40e-96f1aa23fa8e",
+              "id": "0be22f92-bebb-4a00-9467-49f91619fbf3",
               "name": "reconciliation",
               "item": [
                 {
-                  "id": "2205a39c-69aa-4055-9c88-0a378ddeee54",
+                  "id": "c181866c-db7d-4bd7-a9ff-fcbcc2b33dc0",
                   "name": "Query bet records and their on-chain reconciliation state",
                   "request": {
                     "name": "Query bet records and their on-chain reconciliation state",
@@ -6251,7 +6304,7 @@
                   },
                   "response": [
                     {
-                      "id": "ca73b636-125f-477c-a4fa-1c15a2545277",
+                      "id": "1a33c6e9-c730-4ac2-806a-fdbf9c254472",
                       "name": "Matching bet records, newest first, with a status summary",
                       "originalRequest": {
                         "url": {
@@ -6305,7 +6358,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "87646847-3a50-4563-aaf0-ec6e739bd02a",
+                      "id": "12c39ca1-92cf-4b2f-b6be-9100039c7988",
                       "name": "Unknown status filter",
                       "originalRequest": {
                         "url": {
@@ -6359,7 +6412,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "b8369efd-4ead-4f83-b13c-151743db3af3",
+                      "id": "5a64b205-5f31-4db0-a4b3-269c4e597b46",
                       "name": "Missing or invalid JWT",
                       "originalRequest": {
                         "url": {
@@ -6413,7 +6466,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "f00ff3d3-5422-46b2-ab37-070e69958d0c",
+                      "id": "ad2a66e1-95da-4429-950b-625d7bbe3059",
                       "name": "Admin access required",
                       "originalRequest": {
                         "url": {
@@ -6473,7 +6526,7 @@
                   }
                 },
                 {
-                  "id": "3c2fbf08-bf62-465f-aeaf-080a55022854",
+                  "id": "3dd32181-c7c9-43c9-bc6e-81ec2808e9a4",
                   "name": "Reconciliation report for one round",
                   "request": {
                     "name": "Reconciliation report for one round",
@@ -6516,7 +6569,7 @@
                   },
                   "response": [
                     {
-                      "id": "7472aaca-17e7-4d92-bc09-cfcae6b13c5e",
+                      "id": "868fee18-aa88-45fd-bf24-213991d80560",
                       "name": "Per-status counts and mismatch list for the round",
                       "originalRequest": {
                         "url": {
@@ -6567,7 +6620,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "59df5d8a-6892-45f2-a10e-80f0f0d0b5d1",
+                      "id": "adb1e1ba-8972-4f8e-ae4c-ee3f60687726",
                       "name": "Missing or invalid JWT",
                       "originalRequest": {
                         "url": {
@@ -6618,7 +6671,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "1c617e9e-f249-48e8-9f6d-86ba85233ee1",
+                      "id": "2c0ed7f4-eba4-4ac3-853f-5ce580a86f16",
                       "name": "Admin access required",
                       "originalRequest": {
                         "url": {
@@ -6678,7 +6731,7 @@
               "event": []
             },
             {
-              "id": "8d3536ec-082b-4a31-85f0-a2e162d13941",
+              "id": "e1eeb7d3-b412-414b-bdfc-32ace6cd792a",
               "name": "Get a single bet record with its reconciliation state",
               "request": {
                 "name": "Get a single bet record with its reconciliation state",
@@ -6716,7 +6769,7 @@
               },
               "response": [
                 {
-                  "id": "40258c90-b9b3-4961-accc-a3fa8ff43179",
+                  "id": "a5618236-5cba-4039-a102-a3b5954881e0",
                   "name": "Bet record",
                   "originalRequest": {
                     "url": {
@@ -6765,7 +6818,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "2d23cd3a-398d-4b25-8010-3e0e16154bd0",
+                  "id": "7b80e97e-b053-4042-817a-2e60940bb9be",
                   "name": "Missing or invalid JWT",
                   "originalRequest": {
                     "url": {
@@ -6814,7 +6867,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "8398ebe5-7aa1-4a4e-87f6-7a4e7c6d9fce",
+                  "id": "4b6a103e-b676-47da-8574-91f711e9423f",
                   "name": "Admin access required",
                   "originalRequest": {
                     "url": {
@@ -6863,7 +6916,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "b75c073d-9f30-4b03-9e8e-d77ef4825442",
+                  "id": "5e5bf875-a53e-4170-b9d9-69a8549bb987",
                   "name": "Bet not found",
                   "originalRequest": {
                     "url": {
@@ -6921,11 +6974,11 @@
           "event": []
         },
         {
-          "id": "86363b84-71e5-43fb-871a-2070862b7e6b",
+          "id": "45ca4346-cf28-47bc-99fd-adaa125185fc",
           "name": "auth",
           "item": [
             {
-              "id": "9f021244-f6e3-4459-9667-52c4eb759531",
+              "id": "0b543092-0c6c-41d8-ba42-48839ea3119e",
               "name": "Request a wallet authentication challenge",
               "request": {
                 "name": "Request a wallet authentication challenge",
@@ -6969,7 +7022,7 @@
               },
               "response": [
                 {
-                  "id": "b2875c4b-2f79-4d5c-883a-1fe8e1c42bf7",
+                  "id": "b842b746-1b04-44ce-aa66-58d369fefc78",
                   "name": "Challenge created",
                   "originalRequest": {
                     "url": {
@@ -7014,7 +7067,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "66af2e49-110c-4d29-9513-0445b2062177",
+                  "id": "528c5cd6-7246-436a-a36e-53a6e1e84940",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -7059,7 +7112,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "a6a6e537-625e-4ccc-bac6-78ecd7390cfa",
+                  "id": "6c864fb1-01c6-46f9-9630-6df3a2087105",
                   "name": "Too many requests",
                   "originalRequest": {
                     "url": {
@@ -7104,7 +7157,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "33d0059f-e681-468e-8b05-0c7055102d20",
+                  "id": "d2e1e4d1-3020-4bb9-a60f-38c9ea36c81b",
                   "name": "Internal server error",
                   "originalRequest": {
                     "url": {
@@ -7155,7 +7208,7 @@
               }
             },
             {
-              "id": "4272c633-70a3-4ae1-932a-3f5258fcf0d4",
+              "id": "77f34cc2-22ab-4a8e-a02f-5b4602ab6a9b",
               "name": "Verify signature and authenticate wallet",
               "request": {
                 "name": "Verify signature and authenticate wallet",
@@ -7199,7 +7252,7 @@
               },
               "response": [
                 {
-                  "id": "306d4fe1-2d86-4df9-9631-c75565531a23",
+                  "id": "e57e3fa2-4dc3-4399-b7b6-83d7e1c571a4",
                   "name": "Authenticated",
                   "originalRequest": {
                     "url": {
@@ -7239,12 +7292,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"token\": \"string\",\n  \"user\": {\n    \"id\": \"string\",\n    \"walletAddress\": \"string\",\n    \"createdAt\": \"1999-02-21T12:28:35.526Z\",\n    \"lastLoginAt\": \"1978-09-08T12:27:20.982Z\"\n  }\n}",
+                  "body": "{\n  \"token\": \"string\",\n  \"user\": {\n    \"id\": \"string\",\n    \"walletAddress\": \"string\",\n    \"createdAt\": \"1998-05-05T06:17:04.710Z\",\n    \"lastLoginAt\": \"1963-11-02T00:49:22.011Z\"\n  }\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "71bfedef-ebd3-43ee-8e1c-5f7382e7f986",
+                  "id": "bb06502a-c2ae-49d8-9b7f-1d16f93acb5f",
                   "name": "Validation error",
                   "originalRequest": {
                     "url": {
@@ -7289,7 +7342,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "544cdf67-9a5e-4d85-bc65-b988bd26079b",
+                  "id": "f455dcf0-90c9-41fb-8cc4-2e50ace59d22",
                   "name": "Authentication failed",
                   "originalRequest": {
                     "url": {
@@ -7334,7 +7387,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "b63b01be-d5d9-44eb-a493-1614a7269596",
+                  "id": "25528232-9059-43a2-93ec-9a4399af1e62",
                   "name": "Too many requests",
                   "originalRequest": {
                     "url": {
@@ -7379,7 +7432,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "83d1b5e0-4b3e-4de8-92a7-55afb0fe8117",
+                  "id": "2202390f-b16f-4e73-abd7-c6a779bc5ce6",
                   "name": "Internal server error",
                   "originalRequest": {
                     "url": {
@@ -7430,7 +7483,7 @@
               }
             },
             {
-              "id": "c09f10f3-d516-47c8-a2df-2deb192707fe",
+              "id": "40193fcd-ada7-4a65-84cc-416d09833b37",
               "name": "Probe the current JWT session",
               "request": {
                 "name": "Probe the current JWT session",
@@ -7469,7 +7522,7 @@
               },
               "response": [
                 {
-                  "id": "9507edd3-9bea-4f25-96ca-f95f5bb52160",
+                  "id": "c01ffe60-2328-427b-b5cc-792be6ada6b4",
                   "name": "Current session identity and expiry",
                   "originalRequest": {
                     "url": {
@@ -7514,7 +7567,7 @@
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "2987e5b1-7559-4cfb-b42f-09980c13af81",
+                  "id": "c335a480-5007-4f76-9d64-380a63529046",
                   "name": "Missing, invalid, or expired JWT",
                   "originalRequest": {
                     "url": {
@@ -7565,7 +7618,7 @@
               }
             },
             {
-              "id": "e23e4f38-defc-45d0-8c34-e3b825b0a384",
+              "id": "7130af90-83cf-4001-91a4-dd68d608df25",
               "name": "Refresh JWT access token",
               "request": {
                 "name": "Refresh JWT access token",
@@ -7617,7 +7670,7 @@
               },
               "response": [
                 {
-                  "id": "9e384a85-4924-4036-b583-68134c71946c",
+                  "id": "72361b9a-2aee-46de-84ae-c8344b61b9cd",
                   "name": "Token successfully refreshed",
                   "originalRequest": {
                     "url": {
@@ -7665,12 +7718,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"token\": \"string\",\n  \"user\": {\n    \"id\": \"string\",\n    \"walletAddress\": \"string\",\n    \"createdAt\": \"1999-02-21T12:28:35.526Z\",\n    \"lastLoginAt\": \"1978-09-08T12:27:20.982Z\"\n  }\n}",
+                  "body": "{\n  \"token\": \"string\",\n  \"user\": {\n    \"id\": \"string\",\n    \"walletAddress\": \"string\",\n    \"createdAt\": \"1998-05-05T06:17:04.710Z\",\n    \"lastLoginAt\": \"1963-11-02T00:49:22.011Z\"\n  }\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "eaa5ef19-6fab-4534-8403-f5bdf94d9887",
+                  "id": "9f722398-7f3e-449d-8da1-eb4c07bbabbc",
                   "name": "Authentication failed or expired token",
                   "originalRequest": {
                     "url": {
@@ -7732,11 +7785,11 @@
           "event": []
         },
         {
-          "id": "44b754da-a60b-44a7-9a7e-e5460a123955",
+          "id": "0b36be9a-9af7-4be6-be57-7902021289d4",
           "name": "admin",
           "item": [
             {
-              "id": "72315630-a1c2-4177-b967-0c8a1e8506d4",
+              "id": "ec0d1aad-66fc-466d-b2b4-6a9f9a3892ab",
               "name": "Inspect safe runtime feature flags",
               "request": {
                 "name": "Inspect safe runtime feature flags",
@@ -7769,7 +7822,7 @@
               },
               "response": [
                 {
-                  "id": "24fbe02f-ec80-45b1-b862-589ba2952f04",
+                  "id": "cca7fc7d-e65e-4cba-8496-edc0aceb8563",
                   "name": "Safe runtime flag matrix",
                   "originalRequest": {
                     "url": {
@@ -7810,7 +7863,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "7a5b2cee-3ac8-4575-99b5-ddcb202b8a69",
+                  "id": "99d7b046-778d-4722-99df-fba75d32b042",
                   "name": "Unauthorized",
                   "originalRequest": {
                     "url": {
@@ -7851,7 +7904,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "9b764ff6-e441-4980-9a6b-35c036d48da6",
+                  "id": "a29d5bbf-d5ea-44a2-9646-7dc2776e96b4",
                   "name": "Admin access required",
                   "originalRequest": {
                     "url": {
@@ -7898,15 +7951,15 @@
               }
             },
             {
-              "id": "3c21460f-b2cf-4780-877c-e545ed5699e1",
+              "id": "1fa325e8-ca04-42cb-9f6d-c2d3b419a1e6",
               "name": "metrics",
               "item": [
                 {
-                  "id": "63efe88b-e9a6-45ff-9494-4c7f3f93e64c",
+                  "id": "b95c0b2c-4f62-4724-a866-4ec8d38dd627",
                   "name": "rate-limits",
                   "item": [
                     {
-                      "id": "e7814635-a6e7-4d63-bc74-c138a1242838",
+                      "id": "ed22b9ac-e781-4d69-b403-b1b6b8966fa5",
                       "name": "Rate-limit activity summary",
                       "request": {
                         "name": "Rate-limit activity summary",
@@ -7953,7 +8006,7 @@
                       },
                       "response": [
                         {
-                          "id": "1027dae1-7050-4339-a909-2a8cc4cd77e0",
+                          "id": "c9ea30a3-9bd9-4202-a051-410f7f69f446",
                           "name": "Rate-limit metrics summary",
                           "originalRequest": {
                             "url": {
@@ -7999,12 +8052,12 @@
                               "value": "application/json"
                             }
                           ],
-                          "body": "{\n  \"topEndpoints\": [\n    {\n      \"endpoint\": \"string\",\n      \"hits\": 5573\n    },\n    {\n      \"endpoint\": \"string\",\n      \"hits\": 8669\n    }\n  ],\n  \"topAbusers\": [\n    {\n      \"key\": \"string\",\n      \"endpoint\": \"string\",\n      \"hits\": 2445\n    },\n    {\n      \"key\": \"string\",\n      \"endpoint\": \"string\",\n      \"hits\": 6838\n    }\n  ],\n  \"recentEvents\": [\n    {\n      \"id\": \"string\",\n      \"endpoint\": \"string\",\n      \"key\": \"string\",\n      \"ip\": \"string\",\n      \"userId\": \"string\",\n      \"timestamp\": \"1968-04-16T12:25:20.666Z\"\n    },\n    {\n      \"id\": \"string\",\n      \"endpoint\": \"string\",\n      \"key\": \"string\",\n      \"ip\": \"string\",\n      \"userId\": \"string\",\n      \"timestamp\": \"2013-07-17T17:25:10.086Z\"\n    }\n  ],\n  \"suspiciousActivity\": {\n    \"lookbackHours\": 8408,\n    \"hitThreshold\": 8534,\n    \"byCategory\": [\n      {\n        \"category\": \"auth\",\n        \"hits\": 1986,\n        \"uniqueKeys\": 3843\n      },\n      {\n        \"category\": \"auth\",\n        \"hits\": 6397,\n        \"uniqueKeys\": 3894\n      }\n    ],\n    \"flaggedActors\": [\n      {\n        \"key\": \"string\",\n        \"endpoint\": \"string\",\n        \"hits\": 5570,\n        \"category\": \"string\",\n        \"userId\": \"string\",\n        \"ip\": \"string\",\n        \"lastSeenAt\": \"1998-01-15T15:37:24.795Z\"\n      },\n      {\n        \"key\": \"string\",\n        \"endpoint\": \"string\",\n        \"hits\": 6200,\n        \"category\": \"string\",\n        \"userId\": \"string\",\n        \"ip\": \"string\",\n        \"lastSeenAt\": \"1967-09-10T10:33:49.138Z\"\n      }\n    ]\n  }\n}",
+                          "body": "{\n  \"topEndpoints\": [\n    {\n      \"endpoint\": \"string\",\n      \"hits\": 4684\n    },\n    {\n      \"endpoint\": \"string\",\n      \"hits\": 4483\n    }\n  ],\n  \"topAbusers\": [\n    {\n      \"key\": \"string\",\n      \"endpoint\": \"string\",\n      \"hits\": 9613\n    },\n    {\n      \"key\": \"string\",\n      \"endpoint\": \"string\",\n      \"hits\": 6049\n    }\n  ],\n  \"recentEvents\": [\n    {\n      \"id\": \"string\",\n      \"endpoint\": \"string\",\n      \"key\": \"string\",\n      \"ip\": \"string\",\n      \"userId\": \"string\",\n      \"timestamp\": \"1997-12-04T13:53:28.244Z\"\n    },\n    {\n      \"id\": \"string\",\n      \"endpoint\": \"string\",\n      \"key\": \"string\",\n      \"ip\": \"string\",\n      \"userId\": \"string\",\n      \"timestamp\": \"1987-12-02T16:59:18.326Z\"\n    }\n  ],\n  \"suspiciousActivity\": {\n    \"lookbackHours\": 1748,\n    \"hitThreshold\": 4417,\n    \"byCategory\": [\n      {\n        \"category\": \"auth\",\n        \"hits\": 9272,\n        \"uniqueKeys\": 6149\n      },\n      {\n        \"category\": \"auth\",\n        \"hits\": 2923,\n        \"uniqueKeys\": 2159\n      }\n    ],\n    \"flaggedActors\": [\n      {\n        \"key\": \"string\",\n        \"endpoint\": \"string\",\n        \"hits\": 5082,\n        \"category\": \"string\",\n        \"userId\": \"string\",\n        \"ip\": \"string\",\n        \"lastSeenAt\": \"2009-02-26T13:56:53.329Z\"\n      },\n      {\n        \"key\": \"string\",\n        \"endpoint\": \"string\",\n        \"hits\": 4419,\n        \"category\": \"string\",\n        \"userId\": \"string\",\n        \"ip\": \"string\",\n        \"lastSeenAt\": \"1979-07-18T06:56:39.814Z\"\n      }\n    ]\n  }\n}",
                           "cookie": [],
                           "_postman_previewlanguage": "json"
                         },
                         {
-                          "id": "85c5556c-4bda-4870-b858-e0325372ba5e",
+                          "id": "6edaa9c9-625e-403b-a846-c210e1eab927",
                           "originalRequest": {
                             "url": {
                               "path": [
@@ -8050,7 +8103,7 @@
                           "_postman_previewlanguage": "text"
                         },
                         {
-                          "id": "1f99e86f-11af-407d-81b3-40256029090c",
+                          "id": "e574934a-a96b-4c9e-9d42-895121e373f4",
                           "originalRequest": {
                             "url": {
                               "path": [
@@ -8102,7 +8155,7 @@
                       }
                     },
                     {
-                      "id": "61f2d842-faad-48aa-83f1-ef4e1f0439e0",
+                      "id": "3d6fc19f-81ec-42d3-877c-c0cc868d546a",
                       "name": "Clear old rate-limit metrics",
                       "request": {
                         "name": "Clear old rate-limit metrics",
@@ -8150,7 +8203,7 @@
                       },
                       "response": [
                         {
-                          "id": "6a95291b-e9fd-4907-98c1-8fdd1f35ef94",
+                          "id": "90765b2c-1ef0-4660-971e-94c5d325cb69",
                           "name": "Number of records deleted",
                           "originalRequest": {
                             "url": {
@@ -8202,7 +8255,7 @@
                           "_postman_previewlanguage": "text"
                         },
                         {
-                          "id": "1034c47a-5f3a-4b96-973e-c89cafee611b",
+                          "id": "0e37d525-776d-45b9-9584-cb88092c0768",
                           "originalRequest": {
                             "url": {
                               "path": [
@@ -8253,7 +8306,7 @@
                           "_postman_previewlanguage": "text"
                         },
                         {
-                          "id": "4f10abfc-ea3b-44bb-a4e8-c12cf9458acf",
+                          "id": "cd70fa0b-df90-4ba1-b51a-715cf9c019a8",
                           "originalRequest": {
                             "url": {
                               "path": [
@@ -8313,7 +8366,7 @@
                   "event": []
                 },
                 {
-                  "id": "cc540b17-7fe0-4e5a-9998-a9dab6af9e18",
+                  "id": "d0a096d7-a380-4d6e-bb19-f7d5d447a69a",
                   "name": "Scrape Prometheus metrics",
                   "request": {
                     "name": "Scrape Prometheus metrics",
@@ -8353,7 +8406,7 @@
                   },
                   "response": [
                     {
-                      "id": "0bca326f-a041-4040-90e8-df2e24ea81ad",
+                      "id": "e011f665-89c6-4a07-bbb0-d7aeb4a6e073",
                       "name": "Prometheus text exposition format",
                       "originalRequest": {
                         "url": {
@@ -8399,7 +8452,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "62d0f5ef-b05a-40b6-8e79-b5152b9c1b92",
+                      "id": "52e8ddd0-cbfe-41c0-9c8f-76a53babd607",
                       "originalRequest": {
                         "url": {
                           "path": [
@@ -8440,7 +8493,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "5dc8fc5f-a799-4c99-9494-f9a111018255",
+                      "id": "84fbe7b7-2260-4af1-b470-9610e79ae5f3",
                       "originalRequest": {
                         "url": {
                           "path": [
@@ -8487,7 +8540,7 @@
                   }
                 },
                 {
-                  "id": "64af2fbe-e995-4d0e-8fb8-eed69a7ac7b2",
+                  "id": "a32e556b-a059-4af8-ac87-0cc5fcb566e5",
                   "name": "Payout claim ledger summary",
                   "request": {
                     "name": "Payout claim ledger summary",
@@ -8527,7 +8580,7 @@
                   },
                   "response": [
                     {
-                      "id": "35d638cf-22b7-4bf0-88e9-03ce9658b5c7",
+                      "id": "c7c9debe-2032-4ce6-b765-bd6a0ae38ae0",
                       "name": "Payout claim counts by status",
                       "originalRequest": {
                         "url": {
@@ -8568,12 +8621,12 @@
                           "value": "application/json"
                         }
                       ],
-                      "body": "{\n  \"summary\": {\n    \"key_0\": 6418,\n    \"key_1\": 4292,\n    \"key_2\": 5803\n  }\n}",
+                      "body": "{\n  \"summary\": {\n    \"key_0\": 3442\n  }\n}",
                       "cookie": [],
                       "_postman_previewlanguage": "json"
                     },
                     {
-                      "id": "05a70953-c002-4492-9218-018a72b90351",
+                      "id": "4fffba0c-22a0-4d89-97f1-ebafdfc3c08f",
                       "originalRequest": {
                         "url": {
                           "path": [
@@ -8614,7 +8667,7 @@
                       "_postman_previewlanguage": "text"
                     },
                     {
-                      "id": "2345e0c6-b3ee-45c0-b6b6-879b6f6a38ee",
+                      "id": "3f250817-06ba-4899-b14a-c8d4b9b4bb1b",
                       "originalRequest": {
                         "url": {
                           "path": [
@@ -8661,7 +8714,7 @@
                   }
                 },
                 {
-                  "id": "dd73d7ca-dd6f-4ad8-8348-7238b59f8a5a",
+                  "id": "5f46dd94-e4fd-416c-8aa1-f3a545b7929c",
                   "name": "Structured rate-limit metrics summary",
                   "request": {
                     "name": "Structured rate-limit metrics summary",
@@ -8701,7 +8754,7 @@
                   },
                   "response": [
                     {
-                      "id": "153475e4-e653-426c-819e-a0e0691fdf68",
+                      "id": "dff777e5-a800-4f4d-9716-6bcb94abd9e0",
                       "name": "Structured rate-limit metrics summary",
                       "originalRequest": {
                         "url": {
@@ -8756,11 +8809,11 @@
               "event": []
             },
             {
-              "id": "1f5b9aaa-17d9-4c5e-8204-879028883038",
+              "id": "ee287580-9a0b-4e3a-9b49-abce7d90489b",
               "name": "dead-letter",
               "item": [
                 {
-                  "id": "024852a8-a700-4b86-a91a-cce363aa0485",
+                  "id": "7c3c2d9b-6762-4651-b56d-1246c3bbb2b7",
                   "name": "List failed notification/event dispatches",
                   "request": {
                     "name": "List failed notification/event dispatches",
@@ -8798,7 +8851,7 @@
                   }
                 },
                 {
-                  "id": "e7c63c8b-c518-4534-a6c1-0d4e9eba3fc6",
+                  "id": "0edea907-53f4-4a0e-9bcd-7bef01bbeb4a",
                   "name": "Replay every pending/retrying dispatch in the DLQ",
                   "request": {
                     "name": "Replay every pending/retrying dispatch in the DLQ",
@@ -8819,6 +8872,16 @@
                       "query": [],
                       "variable": []
                     },
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
                     "method": "POST",
                     "auth": {
                       "type": "bearer",
@@ -8828,16 +8891,130 @@
                           "value": "{{bearerToken}}"
                         }
                       ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"limit\": \"<integer>\",\n  \"dryRun\": \"<boolean>\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
                     }
                   },
-                  "response": [],
+                  "response": [
+                    {
+                      "id": "1dbbe9c2-dc8f-449f-901e-85016aa21f43",
+                      "name": "Replay summary (or dry-run previews)",
+                      "originalRequest": {
+                        "url": {
+                          "path": [
+                            "api",
+                            "admin",
+                            "dead-letter",
+                            "retry-all"
+                          ],
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "query": [],
+                          "variable": []
+                        },
+                        "header": [
+                          {
+                            "description": {
+                              "content": "Added as a part of security scheme: bearer",
+                              "type": "text/plain"
+                            },
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "method": "POST",
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"limit\": \"<integer>\",\n  \"dryRun\": \"<boolean>\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "status": "OK",
+                      "code": 200,
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "text/plain"
+                        }
+                      ],
+                      "body": "",
+                      "cookie": [],
+                      "_postman_previewlanguage": "text"
+                    },
+                    {
+                      "id": "ce810b47-981c-48db-9c7c-a091bc1dc251",
+                      "name": "Invalid request body",
+                      "originalRequest": {
+                        "url": {
+                          "path": [
+                            "api",
+                            "admin",
+                            "dead-letter",
+                            "retry-all"
+                          ],
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "query": [],
+                          "variable": []
+                        },
+                        "header": [
+                          {
+                            "description": {
+                              "content": "Added as a part of security scheme: bearer",
+                              "type": "text/plain"
+                            },
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          },
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          }
+                        ],
+                        "method": "POST",
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"limit\": \"<integer>\",\n  \"dryRun\": \"<boolean>\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "status": "Bad Request",
+                      "code": 400,
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"error\": \"ValidationError\",\n  \"message\": \"walletAddress is required\",\n  \"code\": \"VALIDATION_ERROR\",\n  \"details\": [\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    },\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    }\n  ]\n}",
+                      "cookie": [],
+                      "_postman_previewlanguage": "json"
+                    }
+                  ],
                   "event": [],
                   "protocolProfileBehavior": {
                     "disableBodyPruning": true
                   }
                 },
                 {
-                  "id": "04f74cc6-6ea0-4d8d-a963-a5f887d82121",
+                  "id": "cf060b41-58ab-4c48-a208-3bd74140dc78",
                   "name": "Replay a single DLQ entry",
                   "request": {
                     "name": "Replay a single DLQ entry",
@@ -8856,6 +9033,16 @@
                       "query": [],
                       "variable": []
                     },
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      },
+                      {
+                        "key": "Accept",
+                        "value": "application/json"
+                      }
+                    ],
                     "method": "POST",
                     "auth": {
                       "type": "bearer",
@@ -8865,9 +9052,176 @@
                           "value": "{{bearerToken}}"
                         }
                       ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"dryRun\": \"<boolean>\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
                     }
                   },
-                  "response": [],
+                  "response": [
+                    {
+                      "id": "85605ba6-262e-4786-a231-7a65ac3b4bbf",
+                      "name": "Replay result (or dry-run preview)",
+                      "originalRequest": {
+                        "url": {
+                          "path": [
+                            "api",
+                            "admin",
+                            "dead-letter",
+                            ":id",
+                            "retry"
+                          ],
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "query": [],
+                          "variable": []
+                        },
+                        "header": [
+                          {
+                            "description": {
+                              "content": "Added as a part of security scheme: bearer",
+                              "type": "text/plain"
+                            },
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "method": "POST",
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"dryRun\": \"<boolean>\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "status": "OK",
+                      "code": 200,
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "text/plain"
+                        }
+                      ],
+                      "body": "",
+                      "cookie": [],
+                      "_postman_previewlanguage": "text"
+                    },
+                    {
+                      "id": "eaf5919d-8f3c-4fb7-a30c-91b330f400b8",
+                      "name": "Invalid request body",
+                      "originalRequest": {
+                        "url": {
+                          "path": [
+                            "api",
+                            "admin",
+                            "dead-letter",
+                            ":id",
+                            "retry"
+                          ],
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "query": [],
+                          "variable": []
+                        },
+                        "header": [
+                          {
+                            "description": {
+                              "content": "Added as a part of security scheme: bearer",
+                              "type": "text/plain"
+                            },
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          },
+                          {
+                            "key": "Accept",
+                            "value": "application/json"
+                          }
+                        ],
+                        "method": "POST",
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"dryRun\": \"<boolean>\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "status": "Bad Request",
+                      "code": 400,
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "application/json"
+                        }
+                      ],
+                      "body": "{\n  \"error\": \"ValidationError\",\n  \"message\": \"walletAddress is required\",\n  \"code\": \"VALIDATION_ERROR\",\n  \"details\": [\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    },\n    {\n      \"field\": \"walletAddress\",\n      \"message\": \"walletAddress is required\"\n    }\n  ]\n}",
+                      "cookie": [],
+                      "_postman_previewlanguage": "json"
+                    },
+                    {
+                      "id": "61870aa2-b3a7-462f-a16c-05499551040c",
+                      "name": "Dead-letter entry not found",
+                      "originalRequest": {
+                        "url": {
+                          "path": [
+                            "api",
+                            "admin",
+                            "dead-letter",
+                            ":id",
+                            "retry"
+                          ],
+                          "host": [
+                            "{{baseUrl}}"
+                          ],
+                          "query": [],
+                          "variable": []
+                        },
+                        "header": [
+                          {
+                            "description": {
+                              "content": "Added as a part of security scheme: bearer",
+                              "type": "text/plain"
+                            },
+                            "key": "Authorization",
+                            "value": "Bearer <token>"
+                          }
+                        ],
+                        "method": "POST",
+                        "body": {
+                          "mode": "raw",
+                          "raw": "{\n  \"dryRun\": \"<boolean>\"\n}",
+                          "options": {
+                            "raw": {
+                              "language": "json"
+                            }
+                          }
+                        }
+                      },
+                      "status": "Not Found",
+                      "code": 404,
+                      "header": [
+                        {
+                          "key": "Content-Type",
+                          "value": "text/plain"
+                        }
+                      ],
+                      "body": "",
+                      "cookie": [],
+                      "_postman_previewlanguage": "text"
+                    }
+                  ],
                   "event": [],
                   "protocolProfileBehavior": {
                     "disableBodyPruning": true
@@ -8877,7 +9231,7 @@
               "event": []
             },
             {
-              "id": "cd8e5c17-b066-442e-8d5f-013233939106",
+              "id": "6fbb766a-b207-4914-b7a1-7064a65f5f91",
               "name": "Resolved CORS origin allowlist for HTTP and Socket.IO",
               "request": {
                 "name": "Resolved CORS origin allowlist for HTTP and Socket.IO",
@@ -8917,7 +9271,7 @@
               },
               "response": [
                 {
-                  "id": "ec7c1ed7-756f-4dae-8eb6-a523f0fdcc9e",
+                  "id": "979fa4b9-57c9-43a8-9a6d-2f8aa0771109",
                   "name": "Resolved CORS configuration",
                   "originalRequest": {
                     "url": {
@@ -8969,7 +9323,7 @@
               }
             },
             {
-              "id": "cf1eff03-375c-4bb9-a367-1e35170dbdfb",
+              "id": "3e9636de-37e8-4e34-a104-2ecb002a950f",
               "name": "List recent bet-audit events",
               "request": {
                 "name": "List recent bet-audit events",
@@ -9021,7 +9375,7 @@
               },
               "response": [
                 {
-                  "id": "5218874a-8f96-4d14-8f93-fac857827540",
+                  "id": "6efe2633-cd1e-494b-ad3f-0e335dccc1c8",
                   "name": "Bet-audit event list",
                   "originalRequest": {
                     "url": {
@@ -9070,12 +9424,12 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"total\": 8732,\n  \"limit\": 3152,\n  \"events\": [\n    {\n      \"value\": \"reference #/components/schemas/BetAuditEvent not found in the OpenAPI spec\"\n    },\n    {\n      \"value\": \"reference #/components/schemas/BetAuditEvent not found in the OpenAPI spec\"\n    }\n  ]\n}",
+                  "body": "{\n  \"total\": 2655,\n  \"limit\": 5791,\n  \"events\": [\n    {\n      \"value\": \"reference #/components/schemas/BetAuditEvent not found in the OpenAPI spec\"\n    },\n    {\n      \"value\": \"reference #/components/schemas/BetAuditEvent not found in the OpenAPI spec\"\n    }\n  ]\n}",
                   "cookie": [],
                   "_postman_previewlanguage": "json"
                 },
                 {
-                  "id": "38a219a7-1e2d-4c20-a242-bf2c9ca05b44",
+                  "id": "fbd16bf1-ef77-4335-99e4-3302e499fb3a",
                   "originalRequest": {
                     "url": {
                       "path": [
@@ -9124,7 +9478,7 @@
                   "_postman_previewlanguage": "text"
                 },
                 {
-                  "id": "7f5f357b-d983-4615-a3e4-3ad155ed884b",
+                  "id": "c8c5a060-afb4-4e18-82f3-2942d8326141",
                   "originalRequest": {
                     "url": {
                       "path": [
@@ -9185,11 +9539,11 @@
       "event": []
     },
     {
-      "id": "6844e321-d90e-42b0-b145-68d723baba84",
+      "id": "419ad490-187c-4ad0-9556-827d216fb44a",
       "name": "metrics",
       "item": [
         {
-          "id": "9cdbeeaf-42a9-4cdd-8c53-2d50a10876d5",
+          "id": "8bb5d236-8de5-4dae-a251-c7e118bc9bf7",
           "name": "Prometheus metrics",
           "request": {
             "name": "Prometheus metrics",
@@ -9226,7 +9580,7 @@
           },
           "response": [
             {
-              "id": "a899c584-1113-4ab4-bb8b-4918938ad75e",
+              "id": "4d27df36-ba93-479c-bdf0-3ee04415fef8",
               "name": "Prometheus text exposition format",
               "originalRequest": {
                 "url": {
@@ -9269,7 +9623,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "0a90732b-bf59-4d71-bde6-f0c5a14a0b9f",
+              "id": "805a533a-7f12-41f3-8689-5967a3cf343b",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -9307,7 +9661,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "2742d6db-d087-4fb1-9499-1286f6dc96be",
+              "id": "21145411-ec62-49a7-856a-946913eff4de",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -9351,7 +9705,7 @@
           }
         },
         {
-          "id": "a4b59a9d-4f45-446f-9dd2-4dffd427056b",
+          "id": "5440155e-854c-4d8e-a528-1e29afdd609b",
           "name": "Schema compatibility readiness check",
           "request": {
             "name": "Schema compatibility readiness check",
@@ -9381,7 +9735,7 @@
           },
           "response": [
             {
-              "id": "5803fec8-7073-4d5c-9908-461281051500",
+              "id": "30ee34ad-59e0-452b-bda0-759fc5a43a3f",
               "name": "Schema is compatible and the service is ready.",
               "originalRequest": {
                 "url": {
@@ -9412,12 +9766,12 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"database\": \"unreachable\",\n  \"schema\": \"outdated\",\n  \"appliedMigrations\": 8537,\n  \"totalMigrations\": 4928,\n  \"pendingMigrations\": 6242,\n  \"pendingNames\": [\n    \"string\",\n    \"string\"\n  ],\n  \"ready\": false\n}",
+              "body": "{\n  \"database\": \"unreachable\",\n  \"schema\": \"compatible\",\n  \"appliedMigrations\": 3739,\n  \"totalMigrations\": 3136,\n  \"pendingMigrations\": 6536,\n  \"pendingNames\": [\n    \"string\",\n    \"string\"\n  ],\n  \"ready\": true\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "1c0c309c-3c74-4876-b4be-bcfda3e24b40",
+              "id": "5ae5a959-e09c-44e4-8448-be59779652a7",
               "name": "Schema is outdated or database is unreachable.",
               "originalRequest": {
                 "url": {
@@ -9456,11 +9810,11 @@
       "event": []
     },
     {
-      "id": "20a53e16-83f9-4d50-821e-8731fa179c87",
+      "id": "8c905ac3-26e7-4f75-b28f-3a493c14c625",
       "name": "health",
       "item": [
         {
-          "id": "bf16ad17-4567-4e36-bcc3-3e360797929d",
+          "id": "16d5c1a5-79b0-4265-bf5d-820881ba12d1",
           "name": "Service health check with dependency checks",
           "request": {
             "name": "Service health check with dependency checks",
@@ -9489,7 +9843,7 @@
           },
           "response": [
             {
-              "id": "e2b74af1-202f-4004-9745-ccdd912234e8",
+              "id": "8463115c-f004-4422-94af-e61333e8621e",
               "name": "Service is healthy (or degraded when degraded-as-503 is disabled)",
               "originalRequest": {
                 "url": {
@@ -9519,12 +9873,12 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"degraded\",\n  \"timestamp\": \"2004-11-04T02:02:53.858Z\",\n  \"uptime\": 6961.7136511428525,\n  \"durationMs\": 8022.15263325158,\n  \"services\": {\n    \"database\": {\n      \"status\": \"healthy\",\n      \"durationMs\": 6735.65510852578,\n      \"error\": \"string\"\n    },\n    \"redis\": {\n      \"status\": \"bypassed\",\n      \"durationMs\": 6626.153321862573,\n      \"error\": \"string\"\n    },\n    \"soroban\": {\n      \"status\": \"degraded\",\n      \"durationMs\": 8549.701388751731,\n      \"initialized\": false,\n      \"rpc\": {\n        \"status\": \"healthy\",\n        \"latencyMs\": 6515.063785321767,\n        \"latestLedger\": 5435,\n        \"error\": \"string\"\n      },\n      \"error\": \"string\"\n    },\n    \"oracle\": {\n      \"status\": \"stale\",\n      \"durationMs\": 3561.5262173933493,\n      \"stale\": false,\n      \"lastUpdatedAt\": \"1996-07-28T19:53:04.861Z\",\n      \"stalenessSeconds\": 2425,\n      \"provider\": \"string\",\n      \"error\": \"string\"\n    }\n  }\n}",
+              "body": "{\n  \"status\": \"unhealthy\",\n  \"timestamp\": \"2014-02-16T22:40:29.067Z\",\n  \"uptime\": 578.4376860813212,\n  \"durationMs\": 7829.064120742902,\n  \"services\": {\n    \"database\": {\n      \"status\": \"unhealthy\",\n      \"durationMs\": 9520.951500776198,\n      \"error\": \"string\"\n    },\n    \"redis\": {\n      \"status\": \"healthy\",\n      \"durationMs\": 8260.06370096313,\n      \"error\": \"string\"\n    },\n    \"soroban\": {\n      \"status\": \"degraded\",\n      \"durationMs\": 7283.206405237507,\n      \"initialized\": false,\n      \"rpc\": {\n        \"status\": \"slow\",\n        \"latencyMs\": 7151.122501194899,\n        \"latestLedger\": 1627,\n        \"error\": \"string\"\n      },\n      \"error\": \"string\"\n    },\n    \"oracle\": {\n      \"status\": \"degraded\",\n      \"durationMs\": 9712.04932914272,\n      \"stale\": false,\n      \"lastUpdatedAt\": \"1979-12-29T19:05:21.846Z\",\n      \"stalenessSeconds\": 3544,\n      \"provider\": \"string\",\n      \"error\": \"string\"\n    }\n  }\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "ec21aba9-6dec-4d71-9d19-a6279210b2b4",
+              "id": "70f98635-71ff-4e0f-bc23-991de00b4c2e",
               "name": "Service is unhealthy (critical dependency such as PostgreSQL failed) or degraded with HEALTH_DEGRADED_STATUS=503",
               "originalRequest": {
                 "url": {
@@ -9554,7 +9908,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": \"unhealthy\",\n  \"timestamp\": \"1963-12-03T22:44:23.631Z\",\n  \"uptime\": 9195.402362840052,\n  \"durationMs\": 6017.982217343431,\n  \"services\": {}\n}",
+              "body": "{\n  \"status\": \"unhealthy\",\n  \"timestamp\": \"1989-03-19T15:50:57.160Z\",\n  \"uptime\": 2395.5503876326734,\n  \"durationMs\": 8212.933916328855,\n  \"services\": {}\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -9565,7 +9919,7 @@
           }
         },
         {
-          "id": "ac4c2ef3-d80a-4851-97a2-c7684ec747cb",
+          "id": "282675a6-e1e4-448c-973e-86338a490841",
           "name": "Kubernetes liveness probe",
           "request": {
             "name": "Kubernetes liveness probe",
@@ -9589,7 +9943,7 @@
           },
           "response": [
             {
-              "id": "8d386908-1001-4cd9-bcc3-74cbc322549a",
+              "id": "ab15b178-abaa-43b0-9d2d-588ff7c10487",
               "name": "Process is alive",
               "originalRequest": {
                 "url": {
@@ -9625,7 +9979,7 @@
           }
         },
         {
-          "id": "7010bb9e-82ed-4453-bd9d-043c8eed7c89",
+          "id": "d5f414d1-0e72-42c0-b041-efcd4f313248",
           "name": "Kubernetes readiness probe",
           "request": {
             "name": "Kubernetes readiness probe",
@@ -9649,7 +10003,7 @@
           },
           "response": [
             {
-              "id": "89dd86e4-64d2-4cd6-9782-4278d6148c6a",
+              "id": "3fa89978-f0df-4885-baba-18cd77e7fa5a",
               "name": "Ready to serve traffic",
               "originalRequest": {
                 "url": {
@@ -9679,7 +10033,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "c2ccd731-d1df-4b78-bba3-1536640ab28e",
+              "id": "c966f564-4ee8-451b-959e-b347cf11d710",
               "name": "PostgreSQL is unavailable",
               "originalRequest": {
                 "url": {
@@ -9727,11 +10081,11 @@
     }
   ],
   "info": {
-    "_postman_id": "608b5dbe-9695-4909-ae96-a9a6caec9679",
+    "_postman_id": "d7a870f2-9b08-408f-a2a0-0731b9800db8",
     "name": "Prediction Game API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     "description": {
-      "content": "API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests.",
+      "content": "API for wallet-authenticated prediction gameplay, leaderboards, rounds, and predictions. Use Swagger UI to explore endpoints and test requests. Real-time Socket.IO events are documented in src/docs/websocket.md and published as a machine-readable catalog at docs/socket-events.json (checked by `npm run check:socket-catalog`).",
       "type": "text/plain"
     }
   }

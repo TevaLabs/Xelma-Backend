@@ -123,10 +123,9 @@ describe("Leaderboard Routes", () => {
       Promise.resolve(sampleStats.slice(skip, skip + take)),
     );
     mockUserStatsFindUnique.mockResolvedValue(sampleStats[1]);
-    // getUserPosition calls count first (rank), then getLeaderboard calls count (totalUsers)
-    mockUserStatsCount
-      .mockResolvedValueOnce(1)   // rank: 1 user has higher earnings than u2 → rank=2
-      .mockResolvedValueOnce(3);  // totalUsers
+    mockUserStatsCount.mockImplementation((args: any = {}) =>
+      Promise.resolve(args?.where?.totalEarnings ? 1 : 3),
+    );
 
     const response = await request(app)
       .get("/api/leaderboard")
@@ -160,7 +159,7 @@ describe("Leaderboard Routes", () => {
     const response = await request(app).get("/api/leaderboard?limit=1000");
 
     expect(response.status).toBe(400);
-    expect(response.body.error).toBe("ValidationError");
+    expect(response.body.error).toBe("Too big: expected number to be <=500");
     // Zod v4 message format: "Too big: expected number to be <=500"
     expect(response.body.details[0].field).toBe("limit");
   });
@@ -169,7 +168,7 @@ describe("Leaderboard Routes", () => {
     const response = await request(app).get("/api/leaderboard?offset=-1");
 
     expect(response.status).toBe(400);
-    expect(response.body.error).toBe("ValidationError");
+    expect(response.body.error).toBe("Too small: expected number to be >=0");
     // Zod v4 message format: "Too small: expected number to be >=0"
     expect(response.body.details[0].field).toBe("offset");
   });
@@ -181,7 +180,7 @@ describe("Leaderboard Routes", () => {
 
     expect(response.status).toBe(500);
     expect(response.body.message).toBe("Failed to fetch leaderboard");
-    expect(response.body.error).toBe("AppError");
+    expect(response.body.error).toBe("Failed to fetch leaderboard");
   });
 
   // -------------------------------------------------------------------------

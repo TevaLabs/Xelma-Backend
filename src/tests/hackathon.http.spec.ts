@@ -16,6 +16,8 @@ jest.mock('../services/soroban.service', () => ({
   getPendingWinnings: jest.fn(),
   getBalance: jest.fn(),
   getHealth: jest.fn(),
+  placeBet: jest.fn().mockResolvedValue({ state: 'on-chain-success', txHash: '0xhackathon' }),
+  placePrecisionBet: jest.fn().mockResolvedValue({ state: 'on-chain-success', txHash: '0xprecision' }),
 }));
 
 import app from '../app';
@@ -27,13 +29,42 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
   const hackerToken = generateToken('hackathon-http-user', hackerWallet, UserRole.USER);
 
   beforeAll(async () => {
-    await prisma.user.create({
-      data: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    await prisma.user.upsert({
+      where: { id: 'hackathon-http-user' },
+      update: { walletAddress: hackerWallet },
+      create: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    });
+    await prisma.round.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        mode: 'UP_DOWN',
+        status: 'ACTIVE',
+        startPrice: 60000,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 300_000),
+      },
+    });
+    await prisma.round.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        mode: 'LEGENDS',
+        status: 'ACTIVE',
+        startPrice: 3000,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 300_000),
+      },
     });
   });
 
   afterAll(async () => {
     await prisma.user.deleteMany({ where: { walletAddress: hackerWallet } });
+    await prisma.round.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
   });
 
   describe('GET /api/health', () => {
@@ -181,7 +212,6 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
         expect(rounds[0]).toEqual(
           expect.objectContaining({
             id: expect.any(String),
-            asset: expect.any(String),
             mode: expect.any(String),
             status: expect.any(String),
             startPrice: expect.any(String),

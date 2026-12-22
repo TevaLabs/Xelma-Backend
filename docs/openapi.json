@@ -1689,7 +1689,9 @@
                       ]
                     },
                     "startPrice": {
-                      "type": "number"
+                      "type": "string",
+                      "description": "Decimal(20",
+                      "8) string": null
                     },
                     "winningSide": {
                       "type": "string",
@@ -1721,10 +1723,14 @@
                             "nullable": true
                           },
                           "payout": {
-                            "type": "number"
+                            "type": "string",
+                            "description": "Decimal(20",
+                            "8) string": null
                           },
                           "amount": {
-                            "type": "number"
+                            "type": "string",
+                            "description": "Decimal(20",
+                            "8) string": null
                           },
                           "side": {
                             "type": "string",
@@ -2380,20 +2386,20 @@
                         "rank": 15,
                         "userId": "user-id-1",
                         "walletAddress": "GBRPY...4B",
-                        "totalEarnings": "125.50000000",
+                        "totalEarnings": 125.5,
                         "totalPredictions": 42,
                         "accuracy": 73.81,
                         "modeStats": {
                           "upDown": {
                             "wins": 20,
                             "losses": 10,
-                            "earnings": "85.25000000",
+                            "earnings": 85.25,
                             "accuracy": 66.67
                           },
                           "legends": {
                             "wins": 12,
                             "losses": 8,
-                            "earnings": "40.25000000",
+                            "earnings": 40.25,
                             "accuracy": 60
                           }
                         }
@@ -2813,7 +2819,7 @@
           "Chat"
         ],
         "summary": "Send a chat message",
-        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n\nOperators can disable public writes with `ENABLE_CHAT_WRITE=false`. Every write then returns **503** with code `CHAT_WRITE_DISABLED` while history reads on `GET /api/chat/history` keep working.\n",
+        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n\nOperators can disable public writes with `ENABLE_CHAT_WRITE=false`.\nEvery write then returns **503** with code `CHAT_WRITE_DISABLED` while\nhistory reads on `GET /api/chat/history` keep working.\n",
         "security": [
           {
             "bearerAuth": []

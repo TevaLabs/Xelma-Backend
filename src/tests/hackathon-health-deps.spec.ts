@@ -35,6 +35,14 @@ const mockIsRedisCacheEnabled = jest.fn<boolean>();
 jest.mock('../lib/redis', () => ({
   checkRedisHealth: (...args: unknown[]) => mockCheckRedisHealth(...args),
   isRedisCacheEnabled: (...args: unknown[]) => mockIsRedisCacheEnabled(...args),
+  isRedisRateLimitConfigured: jest.fn().mockReturnValue(false),
+  isRedisConfigured: jest.fn().mockReturnValue(false),
+  RedisRateLimitStore: jest.fn(),
+  getConnectedRedisClient: jest.fn().mockResolvedValue(null),
+  invalidateNamespace: jest.fn().mockResolvedValue(undefined),
+  invalidateLeaderboardSortedSet: jest.fn().mockResolvedValue(undefined),
+  getJsonFromCache: jest.fn().mockResolvedValue(null),
+  setJsonToCache: jest.fn().mockResolvedValue(undefined),
 }));
 
 // Mock config — provide all properties that downstream modules may access
@@ -47,6 +55,7 @@ jest.mock('../config', () => ({
         dataStore: mockDataStore,
         dataMode: 'mock',
         enableMultiplayerSocial: true,
+        enableChatWrite: true,
         socketDemoMode: true,
         safetyProfile: 'demo',
       };

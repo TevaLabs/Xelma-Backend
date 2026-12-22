@@ -64,8 +64,8 @@ jest.mock('../services/websocket.service', () => ({
 }));
 
 jest.mock('../lib/redis', () => ({
-   invalidateNamespace: jest.fn(),
-   invalidateLeaderboardSortedSet: jest.fn(),
+   invalidateNamespace: jest.fn().mockResolvedValue(undefined),
+   invalidateLeaderboardSortedSet: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('../utils/logger', () => ({
@@ -205,6 +205,9 @@ const txProxy = {
          }
          return existing;
       }),
+   },
+   bet: {
+      findFirst: jest.fn(async () => null),
    },
    outboxEvent: {
       create: jest.fn(async ({ data }: any) => {
