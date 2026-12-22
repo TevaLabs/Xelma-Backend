@@ -1,5 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { requireAdmin } from '../middleware/auth.middleware';
+import { validate } from '../middleware/validate.middleware';
+import { betAuditQuerySchema, BetAuditQuery } from '../schemas/bet-audit.schema';
 import { betAuditService } from '../services/bet-audit.service';
 import logger from '../utils/logger';
 
@@ -23,14 +25,18 @@ const router = Router();
  *         name: address
  *         schema:
  *           type: string
- *         description: Filter events by wallet address
+ *           pattern: '^G[A-Z2-7]{55}$'
+ *         description: |
+ *           Filter events by Stellar wallet address. Must be a valid Stellar
+ *           account address (StrKey).
  *       - in: query
  *         name: limit
  *         schema:
  *           type: integer
- *           default: 50
+ *           minimum: 1
  *           maximum: 100
- *         description: Maximum number of events to return
+ *           default: 50
+ *         description: Maximum number of events to return (1-100)
  *     responses:
  *       200:
  *         description: Bet-audit event list
@@ -47,32 +53,39 @@ const router = Router();
  *                   type: array
  *                   items:
  *                     $ref: '#/components/schemas/BetAuditEvent'
+ *       400:
+ *         description: Invalid query parameters
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
  *       401:
  *         $ref: '#/components/responses/Unauthorized'
  *       403:
  *         $ref: '#/components/responses/Forbidden'
  */
-router.get('/', requireAdmin, async (req: Request, res: Response) => {
-  try {
-    const address = typeof req.query.address === 'string' ? req.query.address : undefined;
-    const limit = Math.min(
-      parseInt(req.query.limit as string) || 50,
-      100,
-    );
+router.get(
+  '/',
+  requireAdmin,
+  validate(betAuditQuerySchema, 'query'),
+  async (req: Request, res: Response) => {
+    try {
+      const { address, limit } = req.query as unknown as BetAuditQuery;
 
-    const events = betAuditService.queryEvents({ address, limit, redact: true });
+      const events = betAuditService.queryEvents({ address, limit, redact: true });
 
-    res.json({
-      total: events.length,
-      limit,
-      events,
-    });
-  } catch (err) {
-    logger.error('Bet-audit query failed', {
-      error: err instanceof Error ? err.message : String(err),
-    });
-    res.status(500).json({ error: 'Failed to query bet-audit events' });
-  }
-});
+      res.json({
+        total: events.length,
+        limit,
+        events,
+      });
+    } catch (err) {
+      logger.error('Bet-audit query failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      res.status(500).json({ error: 'Failed to query bet-audit events' });
+    }
+  },
+);
 
 export default router;

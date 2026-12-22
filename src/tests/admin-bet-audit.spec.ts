@@ -28,10 +28,12 @@ const mockPrisma = prisma as any;
 const TEST_JWT_SECRET = "admin-bet-audit-test-jwt-secret-2026-x";
 process.env.JWT_SECRET = TEST_JWT_SECRET;
 
+// Valid Stellar StrKey account addresses, so query validation accepts them.
+const ADMIN_ADDRESS = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const USER_ADDRESS = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";
+
 describe("Admin Bet-Audit Endpoint (Issue #426)", () => {
   let app: Express;
-  const ADMIN_ADDRESS = "GADMIN_TEST_AAAAAAAAAAAAAAAAAAAAAAAA";
-  const USER_ADDRESS = "GUSER_TEST_BBBBBBBBBBBBBBBBBBBBBBBBBBBB";
   const ADMIN_TOKEN = generateToken("admin-id", ADMIN_ADDRESS, UserRole.ADMIN);
   const USER_TOKEN = generateToken("user-id", USER_ADDRESS, UserRole.USER);
 
@@ -86,85 +88,167 @@ describe("Admin Bet-Audit Endpoint (Issue #426)", () => {
     betAuditService.clear();
   });
 
-  it("returns 200 with events for admin users", async () => {
-    const res = await request(app)
-      .get("/api/admin/bet-audit")
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+  describe("authorization", () => {
+    it("returns 200 with events for admin users", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
 
-    expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty("events");
-    expect(res.body).toHaveProperty("total");
-    expect(res.body.total).toBeLessThanOrEqual(3);
-    expect(Array.isArray(res.body.events)).toBe(true);
-  });
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty("events");
+      expect(res.body).toHaveProperty("total");
+      expect(res.body.total).toBeLessThanOrEqual(3);
+      expect(Array.isArray(res.body.events)).toBe(true);
+    });
 
-  it("returns 403 for non-admin users", async () => {
-    const res = await request(app)
-      .get("/api/admin/bet-audit")
-      .set("Authorization", `Bearer ${USER_TOKEN}`);
+    it("returns 403 for non-admin users", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${USER_TOKEN}`);
 
-    expect(res.status).toBe(403);
-  });
+      expect(res.status).toBe(403);
+    });
 
-  it("returns 401 when no token is provided", async () => {
-    const res = await request(app).get("/api/admin/bet-audit");
-    expect(res.status).toBe(401);
-  });
-
-  it("filters events by address query param", async () => {
-    const res = await request(app)
-      .get(`/api/admin/bet-audit?address=${encodeURIComponent(USER_ADDRESS)}`)
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
-
-    expect(res.status).toBe(200);
-    expect(res.body.total).toBeGreaterThanOrEqual(2);
-    res.body.events.forEach((event: any) => {
-      expect(event.address).toBe(USER_ADDRESS);
+    it("returns 401 when no token is provided", async () => {
+      const res = await request(app).get("/api/admin/bet-audit");
+      expect(res.status).toBe(401);
     });
   });
 
-  it("respects the limit query param", async () => {
-    const res = await request(app)
-      .get("/api/admin/bet-audit?limit=1")
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+  describe("query validation (Issue #1221)", () => {
+    it("uses the default limit when none is supplied", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
 
-    expect(res.status).toBe(200);
-    expect(res.body.events.length).toBeLessThanOrEqual(1);
-  });
+      expect(res.status).toBe(200);
+      expect(res.body.limit).toBe(50);
+      expect(res.body.total).toBe(3);
+    });
 
-  it("caps limit at 100", async () => {
-    const res = await request(app)
-      .get("/api/admin/bet-audit?limit=9999")
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+    it("returns all events when no address filter is supplied", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
 
-    expect(res.status).toBe(200);
-    expect(res.body.events.length).toBeLessThanOrEqual(100);
-  });
+      expect(res.status).toBe(200);
+      expect(res.body.events.length).toBe(3);
+    });
 
-  it("redacts txHash in event output", async () => {
-    const res = await request(app)
-      .get("/api/admin/bet-audit")
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+    it("accepts a valid address and limit", async () => {
+      const res = await request(app)
+        .get(
+          `/api/admin/bet-audit?address=${encodeURIComponent(USER_ADDRESS)}&limit=2`,
+        )
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
 
-    expect(res.status).toBe(200);
-    const txHashEvents = res.body.events.filter(
-      (e: any) => e.txHash !== undefined,
-    );
-    txHashEvents.forEach((event: any) => {
-      expect(event.txHash).toMatch(/^\w{8}\.\.\.$/);
+      expect(res.status).toBe(200);
+      expect(res.body.limit).toBe(2);
+      expect(res.body.total).toBeGreaterThanOrEqual(2);
+      res.body.events.forEach((event: any) => {
+        expect(event.address).toBe(USER_ADDRESS);
+      });
+    });
+
+    it("respects the limit query param", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit?limit=1")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.limit).toBe(1);
+      expect(res.body.events.length).toBeLessThanOrEqual(1);
+    });
+
+    it("accepts the maximum limit of 100", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit?limit=100")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.limit).toBe(100);
+    });
+
+    it.each([
+      ["non-numeric", "abc"],
+      ["above the maximum", "101"],
+      ["far above the maximum", "9999"],
+      ["negative", "-5"],
+      ["zero", "0"],
+      ["fractional", "1.5"],
+      ["empty", ""],
+    ])("rejects a %s limit with 400", async (_label, limit) => {
+      const res = await request(app)
+        .get(`/api/admin/bet-audit?limit=${limit}`)
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_ERROR");
+      expect(res.body.message).toBeDefined();
+      expect(res.body.path).toBe(`/api/admin/bet-audit?limit=${limit}`);
+      expect(res.body.details).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "limit" }),
+        ]),
+      );
+    });
+
+    it("rejects a malformed address with 400", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit?address=not-a-stellar-address")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_ERROR");
+      expect(res.body.details).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "address" }),
+        ]),
+      );
+    });
+
+    it("rejects an oversized address string with 400", async () => {
+      const oversized = `G${"A".repeat(120)}`;
+      const res = await request(app)
+        .get(`/api/admin/bet-audit?address=${oversized}`)
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_ERROR");
+      expect(res.body.details).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "address" }),
+        ]),
+      );
     });
   });
 
-  it("returns 500 when service throws", async () => {
-    jest.spyOn(betAuditService, "queryEvents").mockImplementation(() => {
-      throw new Error("Simulated failure");
+  describe("output", () => {
+    it("redacts txHash in event output", async () => {
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(200);
+      const txHashEvents = res.body.events.filter(
+        (e: any) => e.txHash !== undefined,
+      );
+      txHashEvents.forEach((event: any) => {
+        expect(event.txHash).toMatch(/^\w{8}\.\.\.$/);
+      });
     });
 
-    const res = await request(app)
-      .get("/api/admin/bet-audit")
-      .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+    it("returns 500 when service throws", async () => {
+      jest.spyOn(betAuditService, "queryEvents").mockImplementation(() => {
+        throw new Error("Simulated failure");
+      });
 
-    expect(res.status).toBe(500);
-    expect(res.body).toHaveProperty("error");
+      const res = await request(app)
+        .get("/api/admin/bet-audit")
+        .set("Authorization", `Bearer ${ADMIN_TOKEN}`);
+
+      expect(res.status).toBe(500);
+      expect(res.body).toHaveProperty("error");
+    });
   });
 });
