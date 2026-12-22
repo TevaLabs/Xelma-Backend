@@ -5,9 +5,35 @@ import { chatMessageRateLimiter } from '../middleware/rateLimiter.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { sendMessageSchema } from '../schemas/chat.schema';
 import { unifiedPaginationSchema } from '../schemas/pagination.schema';
-import { ValidationError } from '../utils/errors';
+import config from '../config';
+import { AppError, ErrorCode, ValidationError } from '../utils/errors';
 
 const router = Router();
+
+/**
+ * Public chat write kill switch (Issue #1166).
+ *
+ * When ENABLE_CHAT_WRITE=false, every write is rejected with 503
+ * CHAT_WRITE_DISABLED before auth or rate limiting runs. History reads are
+ * served by a different route and stay available during incidents.
+ */
+function requireChatWriteEnabled(
+  _req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
+  if (config.app.enableChatWrite === false) {
+    next(
+      new AppError(
+        'Chat writes are disabled. Set ENABLE_CHAT_WRITE=true to enable this feature.',
+        503,
+        ErrorCode.CHAT_WRITE_DISABLED,
+      ),
+    );
+    return;
+  }
+  next();
+}
 
 /**
  * @openapi
@@ -17,6 +43,10 @@ const router = Router();
  *     summary: Send a chat message
  *     description: |
  *       Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.
+ *
+ *       Operators can disable public writes with `ENABLE_CHAT_WRITE=false`.
+ *       Every write then returns **503** with code `CHAT_WRITE_DISABLED` while
+ *       history reads on `GET /api/chat/history` keep working.
  *     security:
  *       - bearerAuth: []
  *     requestBody:
@@ -38,8 +68,14 @@ const router = Router();
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/RateLimitResponse'
+ *       503:
+ *         description: Chat writes are disabled (ENABLE_CHAT_WRITE=false)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.post('/send', authenticateUser, chatMessageRateLimiter, validate(sendMessageSchema), (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+router.post('/send', requireChatWriteEnabled, authenticateUser, chatMessageRateLimiter, validate(sendMessageSchema), (async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const { content } = req.body;
     const { userId, walletAddress } = req.user;

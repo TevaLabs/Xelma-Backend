@@ -30,6 +30,7 @@ export enum ErrorCode {
   IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT",
   CONTRACT_INVALID_STATE = "CONTRACT_INVALID_STATE",
   TOURNAMENT_INVALID_STATE = "TOURNAMENT_INVALID_STATE",
+  CHAT_WRITE_DISABLED = "CHAT_WRITE_DISABLED",
 }
 
 export interface ErrorDetail {
@@ -229,6 +230,14 @@ export const ERROR_CATALOG: readonly ErrorCatalogEntry[] = [
     description:
       "Upstream dependency (database, Soroban RPC, oracle) is unavailable or " +
       "returned an unexpected error. Retry with backoff.",
+  },
+  {
+    code: ErrorCode.CHAT_WRITE_DISABLED,
+    status: 503,
+    errorClass: "AppError",
+    description:
+      "Chat writes are temporarily disabled by operators (ENABLE_CHAT_WRITE=false). " +
+      "Existing chat history remains readable; retry later.",
   },
   {
     code: ErrorCode.CONFIGURATION_ERROR,

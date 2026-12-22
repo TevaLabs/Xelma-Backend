@@ -26,6 +26,7 @@ behavior, or choosing the right flags for a deployment profile.
 | `DATA_STORE` | `config.app.dataStore` | `postgres`, `memory` | auto (see below) | `src/config/index.ts` |
 | `BET_STUB_MODE` | `process.env.BET_STUB_MODE` | `true`, `false` | `true` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `config.app.roundsMockMode` | `true`, `false` | `false` | `src/config/index.ts` |
+| `ENABLE_CHAT_WRITE` | `config.app.enableChatWrite` | `true`, `false` | `true` | `src/config/index.ts` |
 | `API_ONLY` | `process.env.API_ONLY` | `true`, `false` | `false` | `src/index.ts` |
 | `SOROBAN_FAIL_CLOSED` | `config.soroban.failClosed` | `true`, `false` | `false` | `src/config/index.ts` |
 
@@ -110,6 +111,25 @@ and returns mock data immediately.
 `src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
 routers is mounted is decided by the app mode — see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+### ENABLE_CHAT_WRITE
+
+Controls the public chat write kill switch (Issue #1166). Reads are independent
+and stay available while the chat router is mounted (`multiplayerSocial` +
+`ENABLE_MULTIPLAYER_SOCIAL`).
+
+| `ENABLE_CHAT_WRITE` | Behavior |
+|---|---|
+| `true` (default) | Authenticated users can `POST /api/chat/send` (subject to auth and rate limits). |
+| `false` | `POST /api/chat/send` returns **503** with code `CHAT_WRITE_DISABLED` and does not create a message. `GET /api/chat/history` continues to return history. |
+
+**Affected endpoints:** `POST /api/chat/send` (blocked when false), `GET /api/chat/history` (unaffected)
+
+**Implementation:** `src/config/index.ts` (`enableChatWrite`) and
+`src/routes/chat.routes.ts` (`requireChatWriteEnabled`).
+
+**Use case:** Stop spam waves during incidents without redeploying routes,
+while keeping read history available to clients.
 
 ---
 
@@ -228,6 +248,7 @@ for your current workflow.
 | `DATA_STORE` | `src/config/index.ts`, `src/repositories/` |
 | `BET_STUB_MODE` | `src/services/bet.service.ts` |
 | `ROUNDS_MOCK_MODE` | `src/config/index.ts`, `src/services/round.service.ts` |
+| `ENABLE_CHAT_WRITE` | `src/config/index.ts`, `src/routes/chat.routes.ts` |
 | `SOROBAN_FAIL_CLOSED` | `src/config/index.ts`, `src/services/soroban.service.ts` |
 | Mock data | `src/data/mockData.ts` |
 
