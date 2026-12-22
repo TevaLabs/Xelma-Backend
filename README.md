@@ -466,7 +466,7 @@ rejects the request: the user is queued on a persistent waitlist
 #### **Education (`/api/education`)**
 
 - `GET /guides` - Get all educational guides grouped by category
-- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round
+- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round (`roundId` is optional and defaults to the last resolved round)
 
 #### **Chat (`/api/chat`)**
 
@@ -992,6 +992,12 @@ npm run prisma:migrate
 
 # (Optional) Seed database with sample data
 npm run db:seed
+```
+
+The seed also creates demo `ADMIN` and `ORACLE` users for local role-based access testing, next to the regular demo user. To sign in as them you need the secret keys, so point the seed at wallets you control (the placeholders it uses otherwise cannot sign a login challenge). Re-running the seed re-applies the roles:
+
+```bash
+SEED_ADMIN_WALLET=G... SEED_ORACLE_WALLET=G... npm run db:seed
 ```
 
 #### Migration story (one schema, one command)
