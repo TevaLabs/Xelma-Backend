@@ -110,7 +110,7 @@ router.post(
   challengeRateLimiter || authRateLimiter,
   validate(challengeSchema),
   async (req: Request, res: Response, next: NextFunction) => {
-    const requestId = (req as any).requestId;
+    const requestId = req.requestId;
     const ipAddress = req.ip || req.socket.remoteAddress;
     const userAgent = req.get('user-agent');
     
@@ -255,7 +255,7 @@ const connectHandler = async (
   res: Response,
   next: NextFunction,
 ): Promise<Response | void> => {
-  const requestId = (req as any).requestId;
+  const requestId = req.requestId;
   const ipAddress = req.ip || req.socket.remoteAddress;
   const userAgent = req.get('user-agent');
 

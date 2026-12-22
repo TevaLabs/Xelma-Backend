@@ -147,7 +147,7 @@ export function requireRole(
     options?.forbiddenMessage ?? "You do not have permission to access this resource";
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const requestId = (req as any).requestId;
+    const requestId = req.requestId;
     try {
       const auth = await loadUserFromBearerToken(req.headers.authorization);
 

@@ -35,7 +35,7 @@ describe("requestId middleware and logging propagation", () => {
   describe("requestId generation and attachment", () => {
     it("should generate a unique requestId for each request", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         res.json({ requestId });
       });
 
@@ -49,7 +49,7 @@ describe("requestId middleware and logging propagation", () => {
 
     it("should use UUID format for generated requestId", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         const uuidRegex =
           /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
         res.json({ isValid: uuidRegex.test(requestId) });
@@ -62,7 +62,7 @@ describe("requestId middleware and logging propagation", () => {
 
     it("should use X-Request-ID header if provided", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         res.json({ requestId });
       });
 
@@ -139,7 +139,7 @@ describe("requestId middleware and logging propagation", () => {
       let capturedRequestId: string | undefined;
 
       app.use((req, res, next) => {
-        capturedRequestId = (req as any).requestId;
+        capturedRequestId = req.requestId;
         next();
       });
 
@@ -154,7 +154,7 @@ describe("requestId middleware and logging propagation", () => {
 
     it("should be available in route handlers", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         res.json({ requestId });
       });
 
@@ -169,7 +169,7 @@ describe("requestId middleware and logging propagation", () => {
       app.get("/test", (req, res, next) => {
         try {
           // Simulate service call that accesses requestId
-          serviceRequestId = (req as any).requestId;
+          serviceRequestId = req.requestId;
           res.json({ requestId: serviceRequestId });
         } catch (err) {
           next(err);
@@ -189,8 +189,8 @@ describe("requestId middleware and logging propagation", () => {
       const requestIds: string[] = [];
 
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
-        requestIds.push(requestId);
+        const requestId = req.requestId;
+        requestIds.push(requestId!);
         res.json({ requestId });
       });
 
@@ -217,7 +217,7 @@ describe("requestId middleware and logging propagation", () => {
   describe("requestId edge cases", () => {
     it("should handle empty X-Request-ID header", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         res.json({ isGenerated: !!requestId });
       });
 
@@ -231,7 +231,7 @@ describe("requestId middleware and logging propagation", () => {
 
     it("should handle very long X-Request-ID values", async () => {
       app.get("/test", (req, res) => {
-        const requestId = (req as any).requestId;
+        const requestId = req.requestId;
         res.json({ requestId });
       });
 

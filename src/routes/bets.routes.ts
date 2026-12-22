@@ -213,7 +213,7 @@ router.post(
         lockAcquired = !!lockResult.lockAcquired;
       }
 
-      const requestId = (req as any).requestId as string | undefined;
+      const requestId = req.requestId;
       const result = await betService.claimWinnings(req.body.address, idempotencyKey, requestId);
       const responseBody = {
         success: true,

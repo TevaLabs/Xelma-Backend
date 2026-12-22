@@ -36,7 +36,7 @@ describe('notFoundHandler', () => {
   it('includes requestId when set upstream on the request', async () => {
     const app = express();
     app.use((req, _res, next) => {
-      (req as any).requestId = 'test-request-id';
+      req.requestId = 'test-request-id';
       next();
     });
     app.use(notFoundHandler);
