@@ -466,7 +466,7 @@ rejects the request: the user is queued on a persistent waitlist
 #### **Education (`/api/education`)**
 
 - `GET /guides` - Get all educational guides grouped by category
-- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round
+- `GET /tip?roundId=<uuid>` - Generate contextual educational tip for a resolved round (`roundId` is optional and defaults to the last resolved round)
 
 #### **Chat (`/api/chat`)**
 
