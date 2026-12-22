@@ -72,6 +72,37 @@ export const roundsResolvedTotal = new Counter({
    registers: [metricsRegistry],
 });
 
+/**
+ * Resolution lateness (Issue #976).
+ *
+ * `roundsResolveDelayedTotal` counts every observation of an unresolved round
+ * whose endTime has already passed; `roundResolutionStalenessSeconds` carries
+ * how late the most recently observed unresolved round was, per game mode.
+ * Both are updated by ResolutionService whenever it looks at a round, so a
+ * round stuck in ACTIVE/LOCKED keeps producing signal on every auto-resolve
+ * sweep even though it never settles. `mode` is low-cardinality; no round or
+ * user identifiers enter the labels.
+ *
+ * Alert-worthy:
+ * - `rate(rounds_resolve_delayed_total[5m]) > 0` sustained — rounds are being
+ *   settled (or swept) after their endTime; investigate the oracle/resolver.
+ * - `round_resolution_staleness_seconds{mode="UP_DOWN"}` growing — one round
+ *   is increasingly overdue.
+ */
+export const roundsResolveDelayedTotal = new Counter({
+   name: 'rounds_resolve_delayed_total',
+   help: 'Total observations of unresolved rounds past their endTime',
+   labelNames: ['mode'] as const,
+   registers: [metricsRegistry],
+});
+
+export const roundResolutionStalenessSeconds = new Gauge({
+   name: 'round_resolution_staleness_seconds',
+   help: 'Seconds past endTime of the most recently observed unresolved round, by mode',
+   labelNames: ['mode'] as const,
+   registers: [metricsRegistry],
+});
+
 export const predictionsPlacedTotal = new Counter({
    name: 'predictions_placed_total',
    help: 'Total number of predictions placed',
@@ -156,6 +187,47 @@ export function recordOracleHealth(snapshot: OracleHealthSnapshot): void {
    );
 }
 
+/**
+ * Payout reconciliation worker (Issue #492).
+ *
+ * These make stuck-payout sweeps observable: how many claim txs the worker
+ * submits, how claims resolve, and how many are flagged for operator review.
+ * `payoutClaimsInFlight` is refreshed by the worker after every run.
+ *
+ * Alert-worthy:
+ * - `payout_claims_flagged_total{reason="chain_reverted"}` > 0 — the contract
+ *   rejected a claim; an operator must investigate before any further retry.
+ * - `payout_claims_in_flight{status="NEEDS_MANUAL_REVIEW"}` sustained — the
+ *   sweeper is stuck and needs human action.
+ */
+export const payoutClaimsSubmittedTotal = new Counter({
+   name: 'payout_claims_submitted_total',
+   help: 'Payout claim transactions submitted, by source (user endpoint or worker)',
+   labelNames: ['source'] as const,
+   registers: [metricsRegistry],
+});
+
+export const payoutClaimsResolvedTotal = new Counter({
+   name: 'payout_claims_resolved_total',
+   help: 'Payout claims resolved to a terminal state by the reconciliation worker',
+   labelNames: ['outcome'] as const,
+   registers: [metricsRegistry],
+});
+
+export const payoutClaimsFlaggedTotal = new Counter({
+   name: 'payout_claims_flagged_total',
+   help: 'Payout claims flagged NEEDS_MANUAL_REVIEW (max_attempts, chain_reverted)',
+   labelNames: ['reason'] as const,
+   registers: [metricsRegistry],
+});
+
+export const payoutClaimsInFlight = new Gauge({
+   name: 'payout_claims_in_flight',
+   help: 'Open payout claims by status (PENDING, SUBMITTED, FAILED, NEEDS_MANUAL_REVIEW, ...)',
+   labelNames: ['status'] as const,
+   registers: [metricsRegistry],
+});
+
 export const schedulerRunsTotal = new Counter({
    name: 'scheduler_runs_total',
    help: 'Total scheduler job executions by fixed job name and outcome',
@@ -167,6 +239,13 @@ export const schedulerItemsProcessedTotal = new Counter({
    name: 'scheduler_items_processed_total',
    help: 'Total items processed by scheduler jobs',
    labelNames: ['job', 'outcome'] as const,
+   registers: [metricsRegistry],
+});
+
+export const outboxReclaimedTotal = new Counter({
+   name: 'outbox_reclaimed_total',
+   help: 'Outbox PROCESSING rows reclaimed after a lease timeout',
+   labelNames: ['outcome'] as const,
    registers: [metricsRegistry],
 });
 
@@ -220,6 +299,13 @@ export const rateLimitHitsTotal = new Counter({
    name: 'rate_limit_hits_total',
    help: 'Total HTTP 429 responses from express-rate-limit handlers',
    labelNames: ['endpoint', 'category'] as const,
+   registers: [metricsRegistry],
+});
+
+export const rateLimitStoreFallbacksTotal = new Counter({
+   name: 'rate_limit_store_fallbacks_total',
+   help: 'Requests counted by the per-process fallback window because the Redis-backed rate-limit store was unreachable (Issue #520)',
+   labelNames: ['limiter'] as const,
    registers: [metricsRegistry],
 });
 
@@ -331,11 +417,24 @@ export const redisCacheHitRatio = new Gauge({
  *   is down and every replica is now skipping the job (fail-closed).
  * - `distributed_lock_acquisitions_total{outcome="unlocked"}` > 0 on a
  *   multi-replica deploy — REDIS_URL is missing and jobs are running unguarded.
+ * - `distributed_lock_failures_total{reason="held"}` climbing — ticks are being
+ *   skipped because another run holds the lock; check job duration/interval.
+ * - `distributed_lock_failures_total{reason="redis_unavailable"}` > 0 — Redis
+ *   is unreachable and scheduled work is being skipped (fail-closed).
+ * - `distributed_lock_failures_total{reason="error"}` climbing — Redis acquire
+ *   commands are failing; inspect Redis connectivity and errors.
  */
 export const distributedLockAcquisitionsTotal = new Counter({
    name: 'distributed_lock_acquisitions_total',
    help: 'Distributed lock acquisition attempts by lock name and outcome (acquired, denied, denied_local, unavailable, unlocked, error)',
    labelNames: ['lock', 'outcome'] as const,
+   registers: [metricsRegistry],
+});
+
+export const distributedLockFailuresTotal = new Counter({
+   name: 'distributed_lock_failures_total',
+   help: 'Failed distributed lock acquisitions by lock name and reason (held, redis_unavailable, error)',
+   labelNames: ['lock', 'reason'] as const,
    registers: [metricsRegistry],
 });
 
@@ -381,6 +480,20 @@ export const distributedLockHeldSeconds = new Histogram({
 export const tournamentTransitionFailuresTotal = new Counter({
    name: 'tournament_transition_failures_total',
    help: 'Total tournament lifecycle transitions rejected as out-of-order',
+   labelNames: ['from', 'to'] as const,
+   registers: [metricsRegistry],
+});
+
+/**
+ * Round state-machine violations (round lifecycle engine).
+ *
+ * Incremented whenever a round lifecycle transition (PENDING -> ACTIVE ->
+ * LOCKED -> RESOLVED, plus cancel) is rejected as out-of-order or loses a
+ * compare-and-set race. `from`/`to` are low-cardinality status labels.
+ */
+export const roundTransitionFailuresTotal = new Counter({
+   name: 'round_transition_failures_total',
+   help: 'Total round lifecycle transitions rejected as out-of-order',
    labelNames: ['from', 'to'] as const,
    registers: [metricsRegistry],
 });

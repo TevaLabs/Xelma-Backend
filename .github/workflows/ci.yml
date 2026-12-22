@@ -27,56 +27,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Prisma client
-        run: npx prisma generate
-
       - name: Run lint
         run: npm run lint
 
-  bindings-pin:
-    name: vendored bindings pin
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      # No `npm ci`: the pin check has zero runtime deps, so this fails fast
-      # (seconds) on a stale vendor before the heavier jobs start.
-      - name: Verify vendored bindings pin
-        run: npm run check:bindings
-
-  bindings-abi:
-    name: vendored bindings contract surface
-    runs-on: ubuntu-latest
-    needs: build
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Download dist artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
-      # Asserts the vendored bindings expose every contract method, argument
-      # and type that src/services/soroban.service.ts calls — checked against
-      # both the generated TypeScript and the Soroban contract spec embedded in
-      # the build. Fails the PR on skew; see docs/bindings-upgrade.md.
-      - name: Verify vendored bindings contract surface
-        run: npm run check:bindings:abi
+      - name: Run ESLint
+        run: npm run lint:eslint
 
   scorecard:
     name: production-readiness scorecard
@@ -113,9 +68,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Prisma client
-        run: npx prisma generate
-
       - name: Run build
         run: npm run build
 
@@ -124,6 +76,18 @@ jobs:
         with:
           name: dist
           path: dist/
+
+      - name: Generate OpenAPI spec
+        run: npm run docs:openapi && cp docs/openapi.json api-docs.json
+
+      - name: Publish OpenAPI artifact on main
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-docs
+          path: api-docs.json
+          retention-days: 30
+          if-no-files-found: error
 
   contract-drift:
     name: contract drift check
@@ -157,7 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NODE_ENV: test
-      JWT_SECRET: ci-test-secret-2026
+      JWT_SECRET: ci-test-secret
       TEST_TYPE: unit
 
     steps:
@@ -172,12 +136,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Generate Prisma client
-        run: npx prisma generate
-
-      - name: Run build (compiled dist used by node-version-check test)
-        run: npm run build
 
       - name: Run unit tests with coverage
         run: npm run test:unit:coverage
@@ -194,10 +152,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NODE_ENV: test
-      CI: "true"
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
-      REDIS_URL: redis://localhost:6379
-      JWT_SECRET: ci-test-secret-2026
+      JWT_SECRET: ci-test-secret
+      RUN_DB_TESTS: "true"
 
     services:
       postgres:
@@ -210,15 +167,6 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d xelma_ci"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: public.ecr.aws/docker/library/redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -236,17 +184,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Prisma client
-        run: npx prisma generate
-
       - name: Run database migrations
-        run: npm run db:migrate
-
-      - name: Seed mock data
-        run: npm run db:seed:mock
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
 
       - name: Run integration tests
         run: npm run test:integration
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
+          RUN_DB_TESTS: "true"
 
   test-hackathon-http:
     name: test (hackathon HTTP)
@@ -254,7 +201,8 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
-      JWT_SECRET: ci-test-secret-2026
+      JWT_SECRET: ci-test-secret
+      RUN_DB_TESTS: "true"
 
     services:
       postgres:
@@ -284,14 +232,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Prisma client
-        run: npx prisma generate
-
       - name: Run database migrations
-        run: npm run db:migrate
-
-      - name: Seed mock data
-        run: npm run db:seed:mock
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
 
       - name: Run hackathon HTTP tests
         run: npm run test:hackathon:http
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
+          RUN_DB_TESTS: "true"

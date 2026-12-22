@@ -1,14 +1,16 @@
-import { Router, Request, Response, NextFunction } from "express";
+import { Router, Request, Response } from "express";
 import { validate } from "../middleware/validate.middleware";
 import { authenticateUser, AuthenticatedRequest } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/errorHandler.middleware";
 import {
+  createTournamentSchema,
   joinTournamentParamsSchema,
   tournamentListQuerySchema,
   TournamentListQuery,
 } from "../schemas/tournament.schema";
 import tournamentService from "../services/tournament.service";
 import { sendSuccess } from "../utils/response";
+import { NotFoundError } from "../utils/errors";
 
 const router = Router();
 
@@ -78,15 +80,11 @@ const router = Router();
 router.get(
   "/",
   validate(tournamentListQuerySchema, "query"),
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const query = req.query as unknown as TournamentListQuery;
-      const result = await tournamentService.listTournaments(query);
-      return sendSuccess(res, result.data, { pagination: result.pagination });
-    } catch (error) {
-      return next(error);
-    }
-  },
+  asyncHandler(async (req: Request, res: Response) => {
+    const query = req.query as unknown as TournamentListQuery;
+    const result = await tournamentService.listTournaments(query);
+    return sendSuccess(res, result.data, { pagination: result.pagination });
+  }),
 );
 
 /**
@@ -132,6 +130,7 @@ router.get(
 router.post(
   "/",
   authenticateUser,
+  validate(createTournamentSchema),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const created = await tournamentService.createTournament(req.body);
     return sendSuccess(res, created);
@@ -149,7 +148,8 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const tournament = tournamentService.getMockById(req.params.id);
     if (!tournament) {
-      return res.status(404).json({ success: false, error: "Tournament not found" });
+      // Standard error envelope — the same shape every other route returns.
+      throw new NotFoundError("Tournament not found");
     }
     return sendSuccess(res, tournament);
   }),
@@ -268,6 +268,11 @@ router.post(
 /**
  * POST /api/tournaments/:id/join
  * Join a tournament (authenticated).
+ *
+ * A full tournament no longer rejects the join: the user is queued on the
+ * waitlist and the response says so (`status: "WAITLISTED"` plus the queue
+ * position), which keeps the queue deterministic and lets the client show
+ * "you are #2 in line" instead of a dead-end 409.
  */
 router.post(
   "/:id/join",
@@ -282,6 +287,10 @@ router.post(
     return sendSuccess(res, {
       tournamentId: id,
       currentParticipants: result.currentParticipants,
+      status: result.status,
+      ...(result.waitlistPosition !== undefined
+        ? { waitlistPosition: result.waitlistPosition }
+        : {}),
     });
   }),
 );

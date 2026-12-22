@@ -7,6 +7,10 @@ export interface ChallengeRequestBody {
 
 export interface ChallengeResponse {
   challenge: string;
+  /** SEP-10-style domain that requested the signature (wallet UX / anti-phishing) */
+  domain: string;
+  /** Home domain of the Xelma deployment */
+  homeDomain: string;
   expiresAt: string;
 }
 
@@ -30,6 +34,8 @@ export interface JwtPayload {
   userId: string;
   walletAddress: string;
   role: UserRole;
+  /** Standard JWT expiry claim, in seconds since the Unix epoch. */
+  exp?: number;
 }
 
 export interface AuthRequest extends Request {

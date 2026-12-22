@@ -15,12 +15,15 @@ const FULL_ENV: NodeJS.ProcessEnv = {
   JWT_SECRET: 'super-secret-value-for-tests-only',
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/xelma',
   NODE_ENV: 'test',
+  BET_STUB_MODE: 'true',
 };
 
 const PRODUCTION_ENV: NodeJS.ProcessEnv = {
   ...FULL_ENV,
   SAFETY_PROFILE: 'production',
+  BET_STUB_MODE: 'false',
   SOROBAN_FAIL_CLOSED: 'true',
+  SOROBAN_CONTRACT_ID: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   SOROBAN_ADMIN_SECRET: 'SABCDEF...test',
   SOROBAN_ORACLE_SECRET: 'SABCDEF...test',
 };
@@ -94,6 +97,79 @@ describe('runPreflightChecks — full mode', () => {
     const result = runPreflightChecks(env);
     expect(result.ok).toBe(true);
     expect(result.warnings).toHaveLength(0);
+  });
+});
+
+describe('runPreflightChecks — on-chain bet prerequisites', () => {
+  it('rejects missing Soroban secrets when BET_STUB_MODE=false', () => {
+    const env = {
+      ...FULL_ENV,
+      BET_STUB_MODE: 'false',
+      SOROBAN_ADMIN_SECRET: undefined,
+      SOROBAN_CONTRACT_ID: undefined,
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some(e => e.includes('SOROBAN_ADMIN_SECRET'))).toBe(true);
+    expect(result.errors.some(e => e.includes('SOROBAN_CONTRACT_ID'))).toBe(true);
+  });
+
+  it('rejects missing Soroban secrets when BET_STUB_MODE is unset (on-chain default)', () => {
+    const env = {
+      ...FULL_ENV,
+      BET_STUB_MODE: undefined,
+      SOROBAN_ADMIN_SECRET: undefined,
+      SOROBAN_CONTRACT_ID: undefined,
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some(e => e.includes('SOROBAN_ADMIN_SECRET'))).toBe(true);
+    expect(result.errors.some(e => e.includes('SOROBAN_CONTRACT_ID'))).toBe(true);
+  });
+
+  it('passes on-chain mode with SOROBAN_ADMIN_SECRET and SOROBAN_CONTRACT_ID', () => {
+    const env = {
+      ...FULL_ENV,
+      BET_STUB_MODE: 'false',
+      SOROBAN_ADMIN_SECRET: 'SABCDEF...test',
+      SOROBAN_CONTRACT_ID: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(true);
+  });
+
+  it('accepts the CONTRACT_ID alias for on-chain mode', () => {
+    const env = {
+      ...FULL_ENV,
+      BET_STUB_MODE: 'false',
+      SOROBAN_ADMIN_SECRET: 'SABCDEF...test',
+      SOROBAN_CONTRACT_ID: undefined,
+      CONTRACT_ID: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(true);
+  });
+
+  it('keeps stub mode light even without Soroban secrets', () => {
+    const env = {
+      ...FULL_ENV,
+      BET_STUB_MODE: 'true',
+      SOROBAN_ADMIN_SECRET: undefined,
+      SOROBAN_CONTRACT_ID: undefined,
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(true);
+  });
+
+  it('keeps hackathon mode light even when BET_STUB_MODE=false', () => {
+    const env = {
+      ...HACKATHON_ENV,
+      BET_STUB_MODE: 'false',
+      SOROBAN_ADMIN_SECRET: undefined,
+      SOROBAN_CONTRACT_ID: undefined,
+    };
+    const result = runPreflightChecks(env);
+    expect(result.ok).toBe(true);
   });
 });
 

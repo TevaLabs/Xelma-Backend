@@ -27,12 +27,19 @@
  * - `OUTBOX_POLL_INTERVAL_SECONDS` – how often the poller runs (default 10).
  * - `OUTBOX_BATCH_SIZE`            – rows per poll cycle (default 50).
  * - `OUTBOX_MAX_ATTEMPTS`          – before escalating to DLQ (default 3).
+ * - `OUTBOX_RETRY_BACKOFF_SECONDS` – minimum delay after a failed or expired attempt (default 10).
  * - `OUTBOX_RETENTION_DAYS`        – days to keep PROCESSED rows (default 7).
+ * - `OUTBOX_FAILED_RETENTION_DAYS` – days to keep FAILED rows after DLQ escalation (default 30).
+ *   The `FailedDispatch` DLQ row is separate and expires on `DLQ_RESOLVED_RETENTION_DAYS`.
+ * - `OUTBOX_PROCESSING_LEASE_SECONDS` – reclaim PROCESSING rows older than this
+ *   lease as stuck (crashed mid-dispatch) and move them back to PENDING, or to
+ *   FAILED+DLQ when attempts are exhausted (default 60).
  */
 import { OutboxEventStatus, OutboxEventType, DispatchChannel } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import logger from '../utils/logger';
 import deadLetterQueueService from './dead-letter-queue.service';
+import { outboxReclaimedTotal } from '../metrics/application.metrics';
 
 // ─── tunables ────────────────────────────────────────────────────────────────
 
@@ -58,6 +65,18 @@ export function getOutboxRetentionDays(): number {
   const raw = process.env.OUTBOX_RETENTION_DAYS;
   const n = raw ? parseInt(raw, 10) : NaN;
   return Number.isFinite(n) && n > 0 ? n : 7;
+}
+
+export function getOutboxFailedRetentionDays(): number {
+  const raw = process.env.OUTBOX_FAILED_RETENTION_DAYS;
+  const n = raw ? parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+
+export function getOutboxProcessingLeaseSeconds(): number {
+  const raw = process.env.OUTBOX_PROCESSING_LEASE_SECONDS;
+  const n = raw ? parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : 60;
 }
 
 // ─── payload shapes ──────────────────────────────────────────────────────────
@@ -87,6 +106,8 @@ export interface BetAcceptedOutboxPayload {
   predictedPrice?: number;
   state: 'accepted' | 'stub';
   txHash?: string;
+  requestId?: string;
+  correlationId?: string;
 }
 
 export interface BetConfirmedOutboxPayload {
@@ -95,6 +116,8 @@ export interface BetConfirmedOutboxPayload {
   roundId: string | null;
   mode: 'UP_DOWN' | 'PRECISION';
   txHash: string;
+  requestId?: string;
+  correlationId?: string;
 }
 
 export interface BetResolvedOutboxPayload {
@@ -104,6 +127,8 @@ export interface BetResolvedOutboxPayload {
   mode: 'UP_DOWN' | 'PRECISION';
   won: boolean;
   payout: number;
+  requestId?: string;
+  correlationId?: string;
 }
 
 export interface BetFailedOutboxPayload {
@@ -112,6 +137,8 @@ export interface BetFailedOutboxPayload {
   roundId: string | null;
   mode: 'UP_DOWN' | 'PRECISION';
   failureReason: string;
+  requestId?: string;
+  correlationId?: string;
 }
 
 // ─── dispatch handlers (injected so the service stays testable) ───────────────
@@ -151,6 +178,7 @@ export interface ProcessOutboxResult {
   processed: number;
   failed: number;
   escalated: number;
+  reclaimed: number;
 }
 
 class OutboxService {
@@ -167,10 +195,20 @@ class OutboxService {
     batchSize: number = getOutboxBatchSize(),
     maxAttempts: number = getOutboxMaxAttempts(),
   ): Promise<ProcessOutboxResult> {
-    const result: ProcessOutboxResult = { processed: 0, failed: 0, escalated: 0 };
+    const result: ProcessOutboxResult = { processed: 0, failed: 0, escalated: 0, reclaimed: 0 };
 
+    result.reclaimed = await this.reclaimStuckProcessing(maxAttempts);
+
+    const configuredBackoff = Number(process.env.OUTBOX_RETRY_BACKOFF_SECONDS || 10);
+    const backoffSeconds = Number.isFinite(configuredBackoff) && configuredBackoff >= 0
+      ? configuredBackoff
+      : 10;
+    const retryCutoff = new Date(Date.now() - backoffSeconds * 1000);
     const rows = await prisma.outboxEvent.findMany({
-      where: { status: OutboxEventStatus.PENDING },
+      where: {
+        status: OutboxEventStatus.PENDING,
+        OR: [{ attempts: 0 }, { updatedAt: { lte: retryCutoff } }],
+      },
       orderBy: { createdAt: 'asc' },
       take: batchSize,
     });
@@ -182,10 +220,11 @@ class OutboxService {
     for (const row of rows) {
       // Claim the row — mark PROCESSING so a concurrent poller skips it.
       // If the update races and the row was already claimed, skip it.
+      const claimedAt = new Date();
       const claimed = await prisma.outboxEvent
         .updateMany({
-          where: { id: row.id, status: OutboxEventStatus.PENDING },
-          data: { status: OutboxEventStatus.PROCESSING, updatedAt: new Date() },
+          where: { id: row.id, status: OutboxEventStatus.PENDING, updatedAt: row.updatedAt },
+          data: { status: OutboxEventStatus.PROCESSING, updatedAt: claimedAt },
         })
         .catch(() => ({ count: 0 }));
 
@@ -194,26 +233,15 @@ class OutboxService {
         continue;
       }
 
+      const claim = { id: row.id, status: OutboxEventStatus.PROCESSING, updatedAt: claimedAt };
       try {
         await this.dispatch(row, handlers);
-
-        await prisma.outboxEvent.update({
-          where: { id: row.id },
-          data: {
-            status: OutboxEventStatus.PROCESSED,
-            processedAt: new Date(),
-            updatedAt: new Date(),
-          },
-        });
-
-        result.processed += 1;
-        logger.debug(`Outbox: dispatched event ${row.id} (${row.eventType})`);
       } catch (err) {
         const nextAttempts = row.attempts + 1;
         const exhausted = nextAttempts >= maxAttempts;
 
-        await prisma.outboxEvent.update({
-          where: { id: row.id },
+        const failed = await prisma.outboxEvent.updateMany({
+          where: claim,
           data: {
             status: exhausted ? OutboxEventStatus.FAILED : OutboxEventStatus.PENDING,
             attempts: nextAttempts,
@@ -222,6 +250,7 @@ class OutboxService {
           },
         });
 
+        if (failed.count === 0) continue;
         result.failed += 1;
 
         if (exhausted) {
@@ -243,6 +272,19 @@ class OutboxService {
             error: err instanceof Error ? err.message : String(err),
           });
         }
+        continue;
+      }
+
+      const completed = await prisma.outboxEvent.updateMany({
+        where: claim,
+        data: {
+          status: OutboxEventStatus.PROCESSED,
+          processedAt: new Date(),
+        },
+      });
+      if (completed.count > 0) {
+        result.processed += 1;
+        logger.debug(`Outbox: dispatched event ${row.id} (${row.eventType})`);
       }
     }
 
@@ -281,25 +323,122 @@ class OutboxService {
   }
 
   /**
-   * Delete PROCESSED rows older than `retentionDays` to keep the table lean.
+   * Reclaim rows stuck in PROCESSING because a poller crashed mid-dispatch.
+   *
+   * A row is considered stuck when its updatedAt is older than the lease
+   * window. Reclaiming resets it to PENDING so the next poll can retry it;
+   * rows that have already exhausted maxAttempts are marked FAILED and
+   * escalated to the DLQ instead of looping forever.
+   *
+   * This is safe under concurrent pollers: we only flip rows still in
+   * PROCESSING past the lease, and normal dispatch claims with a PENDING ->
+   * PROCESSING conditional update.
+   */
+  async reclaimStuckProcessing(
+    maxAttempts: number = getOutboxMaxAttempts(),
+    leaseSeconds: number = getOutboxProcessingLeaseSeconds(),
+  ): Promise<number> {
+    const cutoff = new Date(Date.now() - leaseSeconds * 1000);
+
+    const stale = await prisma.outboxEvent.findMany({
+      where: {
+        status: OutboxEventStatus.PROCESSING,
+        updatedAt: { lt: cutoff },
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: getOutboxBatchSize(),
+    });
+
+    if (stale.length === 0) return 0;
+
+    let reclaimed = 0;
+    for (const row of stale) {
+      const nextAttempts = row.attempts + 1;
+      const exhausted = nextAttempts >= maxAttempts;
+
+      const error = row.lastError ?? `Dispatch lease expired after ${leaseSeconds}s`;
+      const updated = await prisma.outboxEvent.updateMany({
+        where: {
+          id: row.id,
+          status: OutboxEventStatus.PROCESSING,
+          updatedAt: row.updatedAt,
+        },
+        data: {
+          status: exhausted ? OutboxEventStatus.FAILED : OutboxEventStatus.PENDING,
+          attempts: nextAttempts,
+          lastError: error,
+        },
+      });
+
+      if (updated.count === 0) {
+        continue;
+      }
+
+      reclaimed += 1;
+      outboxReclaimedTotal.inc({ outcome: exhausted ? 'escalated' : 'retried' });
+
+      if (exhausted) {
+        await deadLetterQueueService.record({
+          channel:
+            row.eventType === OutboxEventType.NOTIFICATION_CREATE
+              ? DispatchChannel.NOTIFICATION_CREATE
+              : DispatchChannel.WEBSOCKET_EMIT,
+          eventName: (row.payload as any)?.eventName ?? row.eventType,
+          userId: (row.payload as any)?.userId ?? null,
+          payload: row.payload,
+          error,
+        });
+        logger.warn(
+          `Outbox: reclaimed stuck event ${row.id} exhausted ${maxAttempts} attempts; escalated to DLQ`,
+        );
+      } else {
+        logger.warn(
+          `Outbox: reclaimed stuck PROCESSING event ${row.id} (attempt ${nextAttempts}/${maxAttempts})`,
+        );
+      }
+    }
+
+    return reclaimed;
+  }
+
+  /**
+   * Delete expired rows to keep the table lean:
+   * - PROCESSED rows whose `processedAt` is older than `retentionDays`.
+   * - FAILED rows whose `updatedAt` (when the row was last marked FAILED) is
+   *   older than `failedRetentionDays`. The escalated DLQ row in
+   *   `FailedDispatch` is untouched and expires on its own DLQ cleanup TTL.
    * Called by the scheduler alongside other retention jobs.
    */
-  async cleanupProcessed(retentionDays: number = getOutboxRetentionDays()): Promise<number> {
+  async cleanupProcessed(
+    retentionDays: number = getOutboxRetentionDays(),
+    failedRetentionDays: number = getOutboxFailedRetentionDays(),
+  ): Promise<number> {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - retentionDays);
+    const failedCutoff = new Date();
+    failedCutoff.setDate(failedCutoff.getDate() - failedRetentionDays);
 
-    const result = await prisma.outboxEvent.deleteMany({
+    const processed = await prisma.outboxEvent.deleteMany({
       where: {
         status: OutboxEventStatus.PROCESSED,
         processedAt: { lt: cutoff },
       },
     });
+    const failed = await prisma.outboxEvent.deleteMany({
+      where: {
+        status: OutboxEventStatus.FAILED,
+        updatedAt: { lt: failedCutoff },
+      },
+    });
 
-    if (result.count > 0) {
-      logger.info(`Outbox cleanup: deleted ${result.count} processed event(s) older than ${retentionDays} day(s)`);
+    if (processed.count > 0) {
+      logger.info(`Outbox cleanup: deleted ${processed.count} processed event(s) older than ${retentionDays} day(s)`);
+    }
+    if (failed.count > 0) {
+      logger.info(`Outbox cleanup: deleted ${failed.count} failed event(s) older than ${failedRetentionDays} day(s)`);
     }
 
-    return result.count;
+    return processed.count + failed.count;
   }
 }
 

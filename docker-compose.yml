@@ -36,26 +36,29 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       PORT: 3000
-      DATABASE_URL: postgresql://xelma:xelma@postgres:5432/xelma
+      DATABASE_URL: ${DATABASE_URL:-postgresql://xelma:xelma@postgres:5432/xelma}
       # Distributed idempotency locks (Issue #493) fail closed without Redis,
       # so the API service is wired to the compose Redis instance.
       REDIS_URL: redis://redis:6379
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      # Full mode (default) — health route lives at GET /health (root, outside /api).
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${PORT:-3000}/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT:-3000}/health/ready || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 45s
 
+  # Verify hackathon container with: SMOKE_PROFILE=hackathon node scripts/smoke-test.js http://127.0.0.1:3001
   hackathon:
     build:
       context: .
@@ -69,12 +72,10 @@ services:
     environment:
       PORT: 3001
       API_MODE: hackathon
-      # Hackathon health route lives at GET /api/health.
-      # The entrypoint also sets HEALTHCHECK_PATH automatically when
-      # API_MODE=hackathon, but we set it here for the compose-level probe.
-      HEALTHCHECK_PATH: /api/health
+      DATA_MODE: mock
+      RUN_MIGRATIONS: "false"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/live || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5

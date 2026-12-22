@@ -93,6 +93,32 @@ enum TournamentStatus {
   CANCELLED
 }
 
+/// Lifecycle of a tournament waitlist entry (Issue #874).
+///
+///   WAITING   -> queued for a free slot
+///   PROMOTED  -> a slot became free and the user took the participant seat
+///   CANCELLED -> the user left the queue (or the tournament closed the queue)
+enum TournamentWaitlistStatus {
+  WAITING
+  PROMOTED
+  CANCELLED
+}
+
+/// Lifecycle of a payout claim (Issue #492).
+///
+///   PENDING   -> discovered by the sweeper (or a user claim); waiting to be worked
+///   SUBMITTED -> claim_winnings tx sent; awaiting on-chain confirmation
+///   CONFIRMED -> terminal: paid on-chain, or closed with 0 owed
+///   FAILED    -> last attempt failed; eligible for automatic retry
+///   NEEDS_MANUAL_REVIEW -> automatic retry exhausted/unsafe; operator action required
+enum ClaimStatus {
+  PENDING
+  SUBMITTED
+  CONFIRMED
+  FAILED
+  NEEDS_MANUAL_REVIEW
+}
+
 // =======================
 // Models
 // =======================
@@ -101,7 +127,7 @@ model User {
   id                      String    @id @default(uuid())
   walletAddress           String    @unique
   publicKey               String?
-  nickname                String?
+  nickname                String?   @unique
   avatarUrl               String?
   preferences             Json?
   virtualBalance          Decimal   @default(1000) @db.Decimal(20, 8)
@@ -123,7 +149,9 @@ model User {
   transactions        Transaction[]
   multiplayerSessions MultiplayerSession[]
   tournamentParticipants TournamentParticipant[]
+  tournamentWaitlist    TournamentWaitlist[]
   bets                Bet[]
+  claims              Claim[]
 }
 
 model Tournament {
@@ -143,6 +171,7 @@ model Tournament {
   updatedAt         DateTime                    @updatedAt
 
   participants TournamentParticipant[]
+  waitlist     TournamentWaitlist[]
 
   @@index([status])
   @@index([mode])
@@ -159,6 +188,32 @@ model TournamentParticipant {
 
   @@unique([tournamentId, userId])
   @@index([tournamentId])
+  @@index([userId])
+}
+
+/// Queue of users who tried to join a full tournament (Issue #874).
+///
+/// The `position` column is a monotonically increasing ticket: it is handed
+/// out under the tournament row lock, so the queue order is deterministic
+/// (first come, first served) and a cancelled or promoted ticket is never
+/// reused. The *rank* a waiting user sees is derived from it (the number of
+/// still-waiting entries with a smaller ticket + 1), which keeps the
+/// user-facing position contiguous even when somebody ahead leaves.
+model TournamentWaitlist {
+  id           String                   @id @default(uuid())
+  tournamentId String
+  userId       String
+  position     Int
+  status       TournamentWaitlistStatus @default(WAITING)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, userId])
+  @@unique([tournamentId, position])
+  @@index([tournamentId, status])
   @@index([userId])
 }
 
@@ -231,11 +286,33 @@ model Prediction {
   won    Boolean?
   payout Decimal? @db.Decimal(18, 8)
 
+  // Chain execution state — tracks Soroban submission lifecycle.
+  // UP_DOWN predictions start as PENDING; LEGENDS start as NOT_REQUIRED.
+  chainStatus        PredictionChainStatus @default(PENDING)
+  txHash             String?               @unique
+  chainAttemptCount  Int                   @default(0)
+  chainFailureReason String?
+  chainSubmittedAt   DateTime?
+  chainConfirmedAt   DateTime?
+  chainFailedAt      DateTime?
+  compensatedAt      DateTime?
+
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([roundId, userId])
   @@index([userId])
   @@index([roundId])
+  @@index([chainStatus])
+}
+
+enum PredictionChainStatus {
+  NOT_REQUIRED
+  PENDING
+  SUBMITTED
+  CONFIRMED
+  FAILED
+  NEEDS_MANUAL_REVIEW
 }
 
 enum BetStatus {
@@ -278,6 +355,32 @@ model Bet {
   @@index([createdAt])
 }
 
+/// Ledger of payout claim attempts, one row per (wallet, claim episode).
+///
+/// Written on the user claim path (`bet.service.claimWinnings`) and driven by
+/// the payout reconciliation worker (Issue #492). The worker re-checks
+/// on-chain state, retries safe cases, and flags `NEEDS_MANUAL_REVIEW` when
+/// automatic retry is exhausted or unsafe. `txHash` is unique so a given
+/// claim transaction can never be recorded twice (no double-payout bookkeeping).
+model Claim {
+  id            String      @id @default(uuid())
+  userId        String?
+  user          User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  walletAddress String
+  amount        Decimal?    @db.Decimal(20, 8)
+  status        ClaimStatus @default(PENDING)
+  txHash        String?     @unique
+  attempts      Int         @default(0)
+  lastError     String?     @db.VarChar(1000)
+  claimedAt     DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([walletAddress])
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
 model Notification {
   id        String           @id @default(uuid())
   userId    String
@@ -289,9 +392,6 @@ model Notification {
   isRead    Boolean          @default(false)
   createdAt DateTime         @default(now())
 
-  // Inbox queries rely on both composite indexes (Issue #1167):
-  //   (userId, createdAt)        serves ORDER BY createdAt DESC WHERE userId = ?
-  //   (userId, isRead, createdAt) serves ORDER BY createdAt DESC WHERE userId = ? AND isRead = false
   @@index([userId, createdAt])
   @@index([userId, isRead, createdAt])
 }
@@ -363,6 +463,7 @@ model MultiplayerSession {
   @@unique([userId])
   @@index([walletAddress])
   @@index([lastSeenAt])
+  @@index([disconnectedAt])
 }
 
 /// Dead-letter queue row for a notification or websocket dispatch that
@@ -408,7 +509,9 @@ model FailedDispatch {
 ///   - `payload` is the full data needed to reconstruct the dispatch.
 ///   - `attempts` starts at 0 and is incremented on each dispatch attempt.
 ///   - `processedAt` is set when status transitions to PROCESSED.
-///   - Rows older than OUTBOX_RETENTION_DAYS (default 7) can be deleted.
+///   - PROCESSED rows older than OUTBOX_RETENTION_DAYS (default 7) can be deleted.
+///   - FAILED rows older than OUTBOX_FAILED_RETENTION_DAYS (default 30) can be
+///     deleted; the escalated FailedDispatch DLQ row has its own cleanup TTL.
 model OutboxEvent {
   id            String            @id @default(uuid())
   eventType     OutboxEventType
@@ -515,16 +618,16 @@ model AuditLog {
 // =======================
 
 model MockRound {
-  id              String @id
+  id              String   @id
   asset           String
   mode            String
   status          String
-  startPrice      Float  @map("start_price")
-  poolUp          Float? @map("pool_up")
-  poolDown        Float? @map("pool_down")
-  totalPool       Float? @map("total_pool")
-  predictionCount Int?   @map("prediction_count")
-  closesAt        String @map("closes_at")
+  startPrice      Decimal  @db.Decimal(20, 8) @map("start_price")
+  poolUp          Decimal? @db.Decimal(20, 8) @map("pool_up")
+  poolDown        Decimal? @db.Decimal(20, 8) @map("pool_down")
+  totalPool       Decimal? @db.Decimal(20, 8) @map("total_pool")
+  predictionCount Int?     @map("prediction_count")
+  closesAt        String   @map("closes_at")
 
   @@map("hackathon_rounds")
 }
@@ -547,18 +650,18 @@ model MockBet {
   id             Int       @id @default(autoincrement())
   roundId        String    @map("round_id")
   address        String
-  amount         Float
+  amount         Decimal   @db.Decimal(20, 8)
   side           String?
-  predictedPrice Float?    @map("predicted_price")
+  predictedPrice Decimal?  @db.Decimal(20, 8) @map("predicted_price")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   @@map("hackathon_bets")
 }
 
 model MockPlatformStat {
-  id                   Int   @id @default(1)
+  id                   Int     @id @default(1)
   totalRounds          Int
-  totalVxlmDistributed Float
+  totalVxlmDistributed Decimal @db.Decimal(20, 8)
   activePlayers        Int
   totalBetsPlaced      Int
 }

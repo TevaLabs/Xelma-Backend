@@ -4,7 +4,8 @@ import { authenticateUser, AuthenticatedRequest } from "../middleware/auth.middl
 import { validate } from "../middleware/validate.middleware";
 import { updateProfileSchema } from "../schemas/user.schema";
 import { unifiedPaginationSchema, UnifiedPaginationParams, encodeCursor } from "../schemas/pagination.schema";
-import { NotFoundError } from "../utils/errors";
+import { NotFoundError, ConflictError } from "../utils/errors";
+import { invalidateNamespace } from "../lib/redis";
 import { validateStellarAddressParam } from "../utils/stellar-address.util";
 import sorobanService from "../services/soroban.service";
 import { serializeMoney } from "../utils/decimal.util";
@@ -213,6 +214,27 @@ router.patch(
 
       const { nickname, avatarUrl, preferences } = req.body;
 
+      if (nickname !== undefined && nickname !== null && typeof nickname === "string" && nickname.trim() !== "") {
+        const trimmedNickname = nickname.trim();
+        if (typeof prisma.user.findFirst === "function") {
+          const existing = await prisma.user.findFirst({
+            where: {
+              nickname: {
+                equals: trimmedNickname,
+                mode: "insensitive",
+              },
+              NOT: {
+                id: userId,
+              },
+            },
+          });
+
+          if (existing) {
+            return next(new ConflictError("Nickname is already taken"));
+          }
+        }
+      }
+
       const updatedUser = await prisma.user.update({
         where: { id: userId },
         data: {
@@ -227,8 +249,14 @@ router.patch(
         },
       });
 
+      void invalidateNamespace("profile").catch(() => {});
+      void invalidateNamespace("leaderboard").catch(() => {});
+
       return sendSuccess(res, { profile: updatedUser });
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.code === "P2002") {
+        return next(new ConflictError("Nickname is already taken"));
+      }
       next(error);
     }
   }) as any,
@@ -363,6 +391,7 @@ router.get(
         const predictions = await prisma.prediction.findMany({
           where: {
             userId: user.id,
+            chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
             createdAt: { lt: cursorDate },
           },
           orderBy: { createdAt: "desc" },
@@ -384,13 +413,21 @@ router.get(
       // ── Offset-based path (backward-compatible) ───────────────────────────
       const [predictions, total] = await prisma.$transaction([
         prisma.prediction.findMany({
-          where: { userId: user.id },
+          where: {
+            userId: user.id,
+            chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+          },
           orderBy: { createdAt: "desc" },
           take: limit,
           skip: offset,
           include: { round: roundSelect },
         }),
-        prisma.prediction.count({ where: { userId: user.id } }),
+        prisma.prediction.count({
+          where: {
+            userId: user.id,
+            chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+          },
+        }),
       ]);
 
       return sendSuccess(res, predictions.map(mapPrediction), {
@@ -409,6 +446,17 @@ router.get(
 
 /** Maps a raw Prisma prediction + round to the public API shape. */
 function mapPrediction(p: any) {
+  let result: string;
+  if (p.chainStatus === 'FAILED') {
+    result = 'FAILED';
+  } else if (p.won === null) {
+    result = 'PENDING';
+  } else if (p.won) {
+    result = 'WIN';
+  } else {
+    result = 'LOSS';
+  }
+
   return serializePrediction({
     roundId: p.roundId,
     asset: "XLM",
@@ -416,7 +464,7 @@ function mapPrediction(p: any) {
     amount: p.amount,
     side: p.side,
     predictedPrice: p.priceRange,
-    result: p.won === null ? "PENDING" : p.won ? "WIN" : "LOSS",
+    result,
     payout: p.payout,
     timestamp: p.createdAt,
     roundStatus: p.round.status,

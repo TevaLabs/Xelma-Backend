@@ -4,6 +4,7 @@ import notificationService from './notification.service';
 import retentionService from './retention.service';
 import priceOracle from './oracle';
 import logger from '../utils/logger';
+import { toDecimalString } from '../utils/decimal.util';
 import {
    isLockLostError,
    withDistributedLock,
@@ -13,11 +14,18 @@ import { prisma } from '../lib/prisma';
 import { RoundLifecycleOutcome } from '../types/round.types';
 import websocketService from './websocket.service';
 import outboxService, { OutboxDispatchHandlers, getOutboxPollIntervalSeconds } from './outbox.service';
+import deadLetterQueueService, { getDlqResolvedRetentionDays } from './dead-letter-queue.service';
 import reconciliationService from './reconciliation.service';
+import payoutReconciliationService from './payout-reconciliation.service';
+import predictionReconciliationService from './prediction-reconciliation.service';
 import {
    schedulerItemsProcessedTotal,
    schedulerRunsTotal,
 } from '../metrics/application.metrics';
+import {
+   applyAutoResolveJitter,
+   getAutoResolveJitterMs,
+} from './round-scheduler.service';
 
 class SchedulerService {
    private cronTasks: ScheduledTask[] = [];
@@ -39,6 +47,14 @@ class SchedulerService {
     */
    static getCleanupCronExpression(): string {
       return process.env.NOTIFICATION_CLEANUP_CRON || '0 2 * * *';
+   }
+
+   /**
+    * DLQ resolved-row cleanup cron expression.
+    * Defaults to daily at 3:45 AM ("45 3 * * *").
+    */
+   static getDlqCleanupCronExpression(): string {
+      return process.env.DLQ_CLEANUP_CRON || '45 3 * * *';
    }
 
    /**
@@ -84,6 +100,18 @@ class SchedulerService {
          })
       );
 
+      // DLQ cleanup — runs daily at 3:45 AM. Deletes RESOLVED rows older than
+      // DLQ_RESOLVED_RETENTION_DAYS (default 7) so replayed failures don't accumulate.
+      const dlqCleanupCron = SchedulerService.getDlqCleanupCronExpression();
+      logger.info(
+         `Starting DLQ cleanup scheduler (cron: "${dlqCleanupCron}", retention: ${getDlqResolvedRetentionDays()} days)`
+      );
+      this.cronTasks.push(
+         cron.schedule(dlqCleanupCron, async () => {
+            await this.cleanupResolvedDeadLetters();
+         })
+      );
+
       // Bet reconciliation — runs every minute to check stranded SUBMITTED bets.
       // Only runs when Soroban is configured (has admin/oracle keys).
       if (process.env.SOROBAN_ADMIN_SECRET && process.env.SOROBAN_ORACLE_SECRET) {
@@ -93,8 +121,33 @@ class SchedulerService {
                await this.reconcileBets();
             })
          );
+
+         // Prediction reconciliation (Issue 2) — sweeps stranded PENDING/SUBMITTED
+         // predictions to verify on-chain status and prevent divergence.
+         logger.info('Starting prediction reconciliation scheduler (interval: 60s)');
+         this.cronTasks.push(
+            cron.schedule('* * * * *', async () => {
+               await this.reconcilePredictions();
+            })
+         );
       } else {
-         logger.info('Bet reconciliation scheduler disabled (Soroban keys not configured)');
+         logger.info('Bet & prediction reconciliation scheduler disabled (Soroban keys not configured)');
+      }
+
+      // Payout reconciliation (#492) — sweeps stuck pending winnings and
+      // flags claims needing manual review. Every 5 minutes by default,
+      // overridable via PAYOUT_RECONCILIATION_CRON. Only runs when Soroban is
+      // configured, since it reads/submits on-chain claim transactions.
+      if (process.env.SOROBAN_ADMIN_SECRET && process.env.SOROBAN_ORACLE_SECRET) {
+         const payoutCron = process.env.PAYOUT_RECONCILIATION_CRON || '*/5 * * * *';
+         logger.info(`Starting payout reconciliation scheduler (cron: "${payoutCron}")`);
+         this.cronTasks.push(
+            cron.schedule(payoutCron, async () => {
+               await this.reconcilePendingPayouts();
+            })
+         );
+      } else {
+         logger.info('Payout reconciliation scheduler disabled (Soroban keys not configured)');
       }
 
       if (process.env.AUTO_RESOLVE_ENABLED !== 'true') {
@@ -112,11 +165,16 @@ class SchedulerService {
       const cronExpression = `*/${intervalSeconds} * * * * *`;
 
       logger.info(
-         `Starting auto-resolution scheduler (interval: ${intervalSeconds}s)`
+         `Starting auto-resolution scheduler (interval: ${intervalSeconds}s, jitter: ${getAutoResolveJitterMs()}ms max)`
       );
 
       this.cronTasks.push(
          cron.schedule(cronExpression, async () => {
+            // Spread lock attempts from every replica across the interval
+            // (Issue #978). The jitter happens before acquiring the lock and
+            // before any DB/oracle work, so a staggered tick costs only a
+            // short timer rather than a failed leader-election round.
+            await applyAutoResolveJitter();
             await this.autoResolveRounds();
          })
       );
@@ -423,7 +481,7 @@ betAccepted: async (payload) => {
              websocketService.emitBetAccepted({
                roundId: payload.roundId ?? undefined,
                address: '', // Will be filled from user lookup if needed
-               amount: payload.amount.toString(),
+               amount: toDecimalString(payload.amount) ?? String(payload.amount),
                side: payload.side,
                mode: payload.mode,
                state: payload.state,
@@ -477,7 +535,7 @@ betAccepted: async (payload) => {
       try {
          lock.assertHeld();
          const result = await outboxService.processOutbox(this.buildOutboxHandlers());
-         if (result.processed > 0 || result.failed > 0) {
+         if (result.processed > 0 || result.failed > 0 || result.reclaimed > 0) {
             logger.info('Outbox poll completed', result);
          }
       } catch (error) {
@@ -492,7 +550,7 @@ betAccepted: async (payload) => {
    }
 
    /**
-    * Delete old PROCESSED outbox rows.
+    * Delete old PROCESSED and FAILED outbox rows.
     * @visibleForTesting
     */
    async cleanupOutbox(): Promise<void> {
@@ -508,7 +566,7 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
           lock.assertHeld();
           const count = await outboxService.cleanupProcessed();
           if (count > 0) {
-             logger.info(`Outbox cleanup: removed ${count} processed event(s)`);
+             logger.info(`Outbox cleanup: removed ${count} overdue event(s)`);
           }
        } catch (error) {
           if (isLockLostError(error)) {
@@ -518,6 +576,44 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
              return;
           }
           logger.error('Error in outbox cleanup scheduler:', error);
+       }
+    }
+
+    /**
+     * Delete old RESOLVED dead-letter rows.
+     * @visibleForTesting
+     */
+    async cleanupResolvedDeadLetters(): Promise<void> {
+       await withDistributedLock(
+          'dlq-resolved-cleanup',
+          lock => this.cleanupResolvedDeadLettersInternal(lock),
+          { ttlSeconds: 60, maxHoldSeconds: 900 }
+       );
+    }
+
+    private async cleanupResolvedDeadLettersInternal(lock: LockHandle): Promise<void> {
+       const retentionDays = getDlqResolvedRetentionDays();
+       try {
+          lock.assertHeld();
+          const count = await deadLetterQueueService.cleanupResolved(retentionDays);
+          if (count > 0) {
+             logger.info(`DLQ cleanup: removed ${count} resolved row(s)`);
+          }
+          schedulerItemsProcessedTotal.inc(
+             { job: 'dlq_cleanup', outcome: 'success' },
+             count
+          );
+          schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'success' });
+       } catch (error) {
+          if (isLockLostError(error)) {
+             logger.warn('Aborted DLQ cleanup: distributed lock lost', {
+                reason: error.reason,
+             });
+             schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'aborted' });
+             return;
+          }
+          logger.error('Error in DLQ cleanup scheduler:', error);
+          schedulerRunsTotal.inc({ job: 'dlq_cleanup', outcome: 'failure' });
        }
     }
 
@@ -567,6 +663,109 @@ private async cleanupOutboxInternal(lock: LockHandle): Promise<void> {
           logger.error('Error in bet reconciliation scheduler:', error);
           schedulerRunsTotal.inc({
              job: 'bet_reconciliation',
+             outcome: 'failure',
+          });
+       }
+    }
+
+    /**
+     * Reconcile stranded PENDING/SUBMITTED predictions (Issue 2).
+     * Protected by a distributed lock so only one instance runs per interval.
+     * @visibleForTesting
+     */
+    async reconcilePredictions(): Promise<void> {
+       await withDistributedLock(
+          'reconcile-predictions',
+          lock => this.reconcilePredictionsInternal(lock),
+          { ttlSeconds: 70, maxHoldSeconds: 600 }
+       );
+    }
+
+    private async reconcilePredictionsInternal(lock: LockHandle): Promise<void> {
+       try {
+          lock.assertHeld();
+          const result = await predictionReconciliationService.reconcilePredictions();
+          if (result.checked > 0) {
+             logger.info('Prediction reconciliation completed', result);
+             for (let i = 0; i < result.checked; i++) {
+                schedulerItemsProcessedTotal.inc({
+                   job: 'prediction_reconciliation',
+                   outcome: 'success',
+                });
+             }
+          }
+          schedulerRunsTotal.inc({
+             job: 'prediction_reconciliation',
+             outcome: result.errors > 0 ? 'failure' : 'success',
+          });
+       } catch (error) {
+          if (isLockLostError(error)) {
+             logger.warn('Aborted prediction reconciliation: distributed lock lost', {
+                reason: error.reason,
+             });
+             schedulerRunsTotal.inc({
+                job: 'prediction_reconciliation',
+                outcome: 'aborted',
+             });
+             return;
+          }
+
+          logger.error('Error in prediction reconciliation scheduler:', error);
+          schedulerRunsTotal.inc({
+             job: 'prediction_reconciliation',
+             outcome: 'failure',
+          });
+       }
+    }
+
+    /**
+     * Sweep stuck pending winnings and reconcile claim rows (Issue #492).
+     * Protected by a distributed lock so only one instance runs per interval.
+     * @visibleForTesting
+     */
+    async reconcilePendingPayouts(): Promise<void> {
+       await withDistributedLock(
+          'payout-reconciliation',
+          lock => this.reconcilePendingPayoutsInternal(lock),
+          { ttlSeconds: 120, maxHoldSeconds: 900 }
+       );
+    }
+
+    private async reconcilePendingPayoutsInternal(lock: LockHandle): Promise<void> {
+       try {
+          lock.assertHeld();
+          const result = await payoutReconciliationService.run();
+          if (result.checked > 0 || result.swept > 0) {
+             logger.info('Payout reconciliation completed', result);
+          }
+          schedulerItemsProcessedTotal.inc(
+             { job: 'payout_reconciliation', outcome: 'success' },
+             result.checked
+          );
+          schedulerRunsTotal.inc({
+             job: 'payout_reconciliation',
+             outcome:
+                result.flagged > 0
+                   ? 'flagged'
+                   : result.errors > 0
+                     ? 'failure'
+                     : 'success',
+          });
+       } catch (error) {
+          if (isLockLostError(error)) {
+             logger.warn('Aborted payout reconciliation: distributed lock lost', {
+                reason: error.reason,
+             });
+             schedulerRunsTotal.inc({
+                job: 'payout_reconciliation',
+                outcome: 'aborted',
+             });
+             return;
+          }
+
+          logger.error('Error in payout reconciliation scheduler:', error);
+          schedulerRunsTotal.inc({
+             job: 'payout_reconciliation',
              outcome: 'failure',
           });
        }

@@ -22,8 +22,7 @@ export interface AppConfig {
   dataStore: "memory" | "postgres";
   enableSimulation: boolean;
   enableMultiplayerSocial: boolean;
-  /** Public chat write kill switch (Issue #1166). Reads are unaffected. */
-  enableChatWrite: boolean;
+  metricsScrapeToken: string;
   /** Lightweight Socket.IO without Prisma chat/session (hackathon demos). */
   socketDemoMode: boolean;
   /**
@@ -32,6 +31,7 @@ export interface AppConfig {
    * "demo"       — fail-open: stub mode allowed, secrets optional.
    */
   safetyProfile: SafetyProfile;
+  apiSunsetDate: string;
 }
 
 export interface JwtConfig {
@@ -144,7 +144,7 @@ function buildConfig(): Config {
     ),
     enableSimulation: v.boolean(env.ENABLE_SIMULATION, false),
     enableMultiplayerSocial: v.boolean(env.ENABLE_MULTIPLAYER_SOCIAL, true),
-    enableChatWrite: v.boolean(env.ENABLE_CHAT_WRITE, true),
+    metricsScrapeToken: v.optional(env.METRICS_SCRAPE_TOKEN ?? env.METRICS_BEARER_TOKEN, ""),
     socketDemoMode: v.boolean(
       env.SOCKET_DEMO_MODE ??
         (env.DATA_STORE === "memory" || env.DATA_MODE === "mock"
@@ -153,6 +153,7 @@ function buildConfig(): Config {
       false,
     ),
     safetyProfile,
+    apiSunsetDate: v.optional(env.API_SUNSET_DATE, "Sat, 01 Jan 2027 00:00:00 GMT"),
   };
 
   const jwt: JwtConfig = {

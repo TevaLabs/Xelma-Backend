@@ -56,7 +56,7 @@ two apps deliberately serve different implementations:
 | --- | --- | --- |
 | Rounds router | `src/routes/rounds.routes.ts` (production) | `src/routes/rounds.ts` (mock) |
 | Leaderboard router | `src/routes/leaderboard.routes.ts` | `src/routes/leaderboard.ts` |
-| Prices router | `src/routes/prices.ts` (raw snapshot) | `src/routes/index.ts` (success envelope) |
+| Prices router | `src/routes/prices.ts` (owns `getPricesHandler`) | `src/routes/index.ts` (same handler, hackathon OpenAPI docs) |
 | Health mount | `GET /health` | `GET /api`, `GET /api/health` |
 | OpenAPI spec | `src/docs/openapi.ts` | `src/docs/hackathon-openapi.ts` |
 | Error handler | `middleware/errorHandler.middleware.ts` | `middleware/errorHandler.ts` |
@@ -129,6 +129,13 @@ make sure it is created there — not at the repository root.
 
 The pull request template is applied automatically to new PRs from
 [.github/pull_request_template.md](.github/pull_request_template.md).
+
+## Error responses
+
+The envelope returned by the central error handler is published as a JSON Schema in
+[`docs/error-response.schema.json`](docs/error-response.schema.json). Update the
+schema when you change the handler. Some middleware (authentication, rate limiting)
+still writes its own shorter error body, which the schema does not describe.
 
 ## Runtime modes
 

@@ -1,12 +1,13 @@
-import { BetStatus, BetMode, PredictionSide, OutboxEventType, Prisma } from '@prisma/client';
+import { BetStatus, BetMode, PredictionSide, OutboxEventType, ClaimStatus, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import logger from '../utils/logger';
 import sorobanService from './soroban.service';
 import betAuditService from './bet-audit.service';
 import outboxService, { BetAcceptedOutboxPayload, BetConfirmedOutboxPayload, BetResolvedOutboxPayload, BetFailedOutboxPayload } from './outbox.service';
-import { serializeMoney } from '../utils/decimal.util';
-import { toDecimal, toNumber } from '../utils/decimal.util';
+import { serializeMoney, toDecimal, toNumber } from '../utils/decimal.util';
+import { payoutClaimsSubmittedTotal } from '../metrics/application.metrics';
 import { NotFoundError, ValidationError } from '../utils/errors';
+import { getRequestId } from '../utils/requestContext';
 
 export interface UpDownBetInput {
   address: string;
@@ -58,6 +59,21 @@ export interface BetQuery {
   userId?: string;
   roundId?: string;
   status?: BetStatus;
+}
+
+/** A bet whose status disagrees with its on-chain reconciliation fields. */
+export interface RoundReconciliationMismatch {
+  betId: string;
+  status: BetStatus;
+  reason: string;
+}
+
+/** Admin report for one round, built from the same records the audit list uses. */
+export interface RoundReconciliationReport {
+  roundId: string;
+  total: number;
+  counts: Record<BetStatus, number>;
+  mismatches: RoundReconciliationMismatch[];
 }
 
 export class BetService {
@@ -112,14 +128,16 @@ export class BetService {
 
   async recordUpDownBet(
     input: UpDownBetInput,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    explicitRequestId?: string
   ): Promise<BetResult> {
+    const requestId = explicitRequestId ?? getRequestId();
     const stubMode = this.isStubMode();
 
     if (stubMode) {
-      logger.info('UP/DOWN bet recorded (stub mode)', { ...input, idempotencyKey });
+      logger.info('UP/DOWN bet recorded (stub mode)', { ...input, idempotencyKey, requestId });
     } else {
-      logger.info('Placing UP/DOWN bet on-chain', { ...input, idempotencyKey });
+      logger.info('Placing UP/DOWN bet on-chain', { ...input, idempotencyKey, requestId });
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -192,6 +210,8 @@ export class BetService {
                 roundId: bet.roundId,
                 mode: 'UP_DOWN',
                 failureReason: reason,
+                requestId,
+                correlationId: requestId ? `${requestId}:${bet.id}` : undefined,
               } satisfies BetFailedOutboxPayload,
             },
           });
@@ -215,6 +235,8 @@ export class BetService {
             amount: input.amount,
             state: stubMode ? 'stub' : 'accepted',
             txHash,
+            requestId,
+            correlationId: requestId && txHash ? `${requestId}:${txHash}` : requestId ?? txHash,
           } satisfies BetAcceptedOutboxPayload,
         },
       });
@@ -223,7 +245,7 @@ export class BetService {
       return { bet: finalBet!, betStatus, txHash, chainResult };
     });
 
-    // Audit event (outside transaction, fire-and-forget)
+    // Audit event (outside transaction, fire-and-forget) - includes requestId via context or explicit
     betAuditService.emitBetAccepted({
       betId: result.bet.id,
       address: input.address,
@@ -233,6 +255,8 @@ export class BetService {
       result: stubMode ? 'stub' : 'on-chain-success',
       status: result.betStatus,
       txHash: result.txHash,
+      requestId,
+      correlationId: requestId && result.txHash ? `${requestId}:${result.txHash}` : requestId,
     });
 
     return {
@@ -245,14 +269,16 @@ export class BetService {
 
   async recordPrecisionBet(
     input: PrecisionBetInput,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    explicitRequestId?: string
   ): Promise<BetResult> {
+    const requestId = explicitRequestId ?? getRequestId();
     const stubMode = this.isStubMode();
 
     if (stubMode) {
-      logger.info('Precision bet recorded (stub mode)', { ...input, idempotencyKey });
+      logger.info('Precision bet recorded (stub mode)', { ...input, idempotencyKey, requestId });
     } else {
-      logger.info('Placing Precision bet on-chain', { ...input, idempotencyKey });
+      logger.info('Placing Precision bet on-chain', { ...input, idempotencyKey, requestId });
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -322,6 +348,8 @@ export class BetService {
                 roundId: bet.roundId,
                 mode: 'PRECISION',
                 failureReason: reason,
+                requestId,
+                correlationId: requestId ? `${requestId}:${bet.id}` : undefined,
               } satisfies BetFailedOutboxPayload,
             },
           });
@@ -344,6 +372,8 @@ export class BetService {
             predictedPrice: input.predictedPrice,
             state: stubMode ? 'stub' : 'accepted',
             txHash,
+            requestId,
+            correlationId: requestId && txHash ? `${requestId}:${txHash}` : requestId ?? txHash,
           } satisfies BetAcceptedOutboxPayload,
         },
       });
@@ -360,6 +390,8 @@ export class BetService {
       result: stubMode ? 'stub' : 'on-chain-success',
       status: result.betStatus,
       txHash: result.txHash,
+      requestId,
+      correlationId: requestId && result.txHash ? `${requestId}:${result.txHash}` : requestId,
     });
 
     return {
@@ -374,14 +406,15 @@ export class BetService {
    * Attach an on-chain transaction hash to an existing bet record.
    * Used for reconciling SUBMITTED bets (stub→live upgrade or reconciliation job).
    */
-  async reconcileBet(betId: string, txHash: string): Promise<StoredBet | null> {
+  async reconcileBet(betId: string, txHash: string, explicitRequestId?: string): Promise<StoredBet | null> {
+    const requestId = explicitRequestId ?? getRequestId();
     const bet = await prisma.$transaction(async (tx) => {
       const existingBet = await tx.bet.findUnique({
         where: { id: betId },
       });
 
       if (!existingBet) {
-        logger.warn('Cannot reconcile unknown bet', { betId, txHash });
+        logger.warn('Cannot reconcile unknown bet', { betId, txHash, requestId });
         return null;
       }
 
@@ -420,6 +453,8 @@ export class BetService {
             roundId: updatedBet.roundId,
             mode: updatedBet.mode === BetMode.UP_DOWN ? 'UP_DOWN' : 'PRECISION',
             txHash,
+            requestId,
+            correlationId: requestId ? `${requestId}:${txHash}` : txHash,
           } satisfies BetConfirmedOutboxPayload,
         },
       });
@@ -432,6 +467,8 @@ export class BetService {
         betId,
         txHash,
         status: bet.status,
+        requestId,
+        correlationId: requestId ? `${requestId}:${txHash}` : txHash,
       });
 
       betAuditService.emitBetReconciled({
@@ -443,6 +480,8 @@ export class BetService {
         result: 'reconciled',
         status: bet.status,
         txHash,
+        requestId,
+        correlationId: requestId ? `${requestId}:${txHash}` : txHash,
       });
     }
 
@@ -489,21 +528,78 @@ export class BetService {
   }
 
   /**
+   * Build an admin reconciliation report for a single round. Counts are scoped
+   * to the round (unlike the global summary) and mismatches call out bets whose
+   * lifecycle fields disagree with their status, for example a CONFIRMED bet
+   * with no transaction hash or a FAILED bet with no failure reason.
+   */
+  async getRoundReconciliationReport(
+    roundId: string,
+  ): Promise<RoundReconciliationReport> {
+    const bets = await this.getBets({ roundId });
+    const counts: Record<BetStatus, number> = {
+      [BetStatus.ACCEPTED]: 0,
+      [BetStatus.SUBMITTED]: 0,
+      [BetStatus.CONFIRMED]: 0,
+      [BetStatus.RESOLVED]: 0,
+      [BetStatus.FAILED]: 0,
+    };
+    const mismatches: RoundReconciliationMismatch[] = [];
+
+    for (const bet of bets) {
+      counts[bet.status] = (counts[bet.status] ?? 0) + 1;
+      const reasons: string[] = [];
+
+      if (
+        (bet.status === BetStatus.SUBMITTED ||
+          bet.status === BetStatus.CONFIRMED ||
+          bet.status === BetStatus.RESOLVED) &&
+        !bet.txHash
+      ) {
+        reasons.push(`${bet.status} bet has no txHash`);
+      }
+      if (bet.status === BetStatus.ACCEPTED && bet.txHash) {
+        reasons.push("accepted bet already has a txHash");
+      }
+      if (bet.status === BetStatus.FAILED && !bet.failureReason) {
+        reasons.push("failed bet has no failureReason");
+      }
+      if (
+        (bet.status === BetStatus.FAILED || bet.status === BetStatus.CONFIRMED) &&
+        bet.resolvedAt
+      ) {
+        reasons.push(`${bet.status} bet has a resolvedAt timestamp`);
+      }
+      if (bet.status === BetStatus.SUBMITTED && (bet.confirmedAt || bet.resolvedAt)) {
+        reasons.push("submitted bet has a confirmation or resolution timestamp");
+      }
+
+      for (const reason of reasons) {
+        mismatches.push({ betId: bet.id, status: bet.status, reason });
+      }
+    }
+
+    return { roundId, total: bets.length, counts, mismatches };
+  }
+
+  /**
    * Marks a bet as resolved with payout information.
    * Called by the resolution pipeline after round resolution.
    */
   async resolveBet(
     betId: string,
     won: boolean,
-    payout: number
+    payout: number,
+    explicitRequestId?: string
   ): Promise<StoredBet | null> {
+    const requestId = explicitRequestId ?? getRequestId();
     const bet = await prisma.$transaction(async (tx) => {
       const existingBet = await tx.bet.findUnique({
         where: { id: betId },
       });
 
       if (!existingBet) {
-        logger.warn('Cannot resolve unknown bet', { betId });
+        logger.warn('Cannot resolve unknown bet', { betId, requestId });
         return null;
       }
 
@@ -541,6 +637,8 @@ export class BetService {
             mode: updatedBet.mode === BetMode.UP_DOWN ? 'UP_DOWN' : 'PRECISION',
             won,
             payout,
+            requestId,
+            correlationId: requestId ? `${requestId}:${updatedBet.id}` : undefined,
           } satisfies BetResolvedOutboxPayload,
         },
       });
@@ -555,14 +653,15 @@ export class BetService {
    * Marks a bet as failed with a reason.
    * Used for manual failure or irrecoverable errors.
    */
-  async failBet(betId: string, reason: string): Promise<StoredBet | null> {
+  async failBet(betId: string, reason: string, explicitRequestId?: string): Promise<StoredBet | null> {
+    const requestId = explicitRequestId ?? getRequestId();
     const bet = await prisma.$transaction(async (tx) => {
       const existingBet = await tx.bet.findUnique({
         where: { id: betId },
       });
 
       if (!existingBet) {
-        logger.warn('Cannot fail unknown bet', { betId });
+        logger.warn('Cannot fail unknown bet', { betId, requestId });
         return null;
       }
 
@@ -597,6 +696,8 @@ export class BetService {
             roundId: updatedBet.roundId,
             mode: updatedBet.mode === BetMode.UP_DOWN ? 'UP_DOWN' : 'PRECISION',
             failureReason: reason,
+            requestId,
+            correlationId: requestId ? `${requestId}:${updatedBet.id}` : undefined,
           } satisfies BetFailedOutboxPayload,
         },
       });
@@ -614,6 +715,8 @@ export class BetService {
         result: 'manual-failure',
         status: BetStatus.FAILED,
         failureReason: reason,
+        requestId,
+        correlationId: requestId ? `${requestId}:${bet.id}` : undefined,
       });
     }
 
@@ -653,26 +756,138 @@ export class BetService {
 
   async claimWinnings(
     address: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    explicitRequestId?: string
   ): Promise<{ state: string; amount: number; txHash?: string }> {
+    const requestId = explicitRequestId ?? getRequestId();
     let result: { state: string; amount: number; txHash?: string };
 
     if (process.env.BET_STUB_MODE === 'true') {
-      logger.info('Claim winnings stub recorded', { address, idempotencyKey });
+      logger.info('Claim winnings stub recorded', { address, idempotencyKey, requestId });
       result = { state: 'stub', amount: 0 };
     } else {
-      logger.info('Claiming winnings on-chain', { address, idempotencyKey });
-      result = await sorobanService.claimWinnings(address);
+      logger.info('Claiming winnings on-chain', { address, idempotencyKey, requestId });
+
+      // Track every claim in the Claim ledger (Issue #492) so the payout
+      // reconciliation worker can detect and sweep stuck submissions. An
+      // open SUBMITTED row means a claim tx is already in flight for this
+      // wallet — return it instead of double-submitting on-chain.
+      const openClaim = await prisma.claim.findFirst({
+        where: {
+          walletAddress: address,
+          status: { in: [ClaimStatus.PENDING, ClaimStatus.SUBMITTED, ClaimStatus.FAILED] },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      if (openClaim?.status === ClaimStatus.SUBMITTED) {
+        logger.info('Claim already in flight; returning existing submission', {
+          address,
+          claimId: openClaim.id,
+          txHash: openClaim.txHash,
+          requestId,
+        });
+        result = {
+          state: 'already-submitted',
+          amount: toNumber(openClaim.amount),
+          txHash: openClaim.txHash ?? undefined,
+        };
+      } else {
+        try {
+          result = await sorobanService.claimWinnings(address);
+          await this.recordClaimSubmission(address, result, openClaim?.id ?? null);
+          payoutClaimsSubmittedTotal.inc({ source: 'user' });
+        } catch (error) {
+          await this.recordClaimFailure(address, error, openClaim?.id ?? null);
+          throw error;
+        }
+      }
     }
+
+    const correlationId = requestId && result.txHash ? `${requestId}:${result.txHash}` : requestId ?? result.txHash;
+    logger.info('Claim winnings result', { address, requestId, txHash: result.txHash, correlationId, state: result.state });
 
     betAuditService.emitClaimAccepted({
       address,
       amount: result.amount,
       result: result.state,
       txHash: result.txHash,
+      requestId,
+      correlationId,
     });
 
     return result;
+  }
+
+  /**
+   * Records a successful on-chain claim submission in the Claim ledger
+   * (status SUBMITTED — confirmation happens via the reconciliation worker).
+   */
+  private async recordClaimSubmission(
+    address: string,
+    result: { state: string; amount: number; txHash?: string },
+    existingClaimId: string | null
+  ): Promise<void> {
+    const txHash = result.txHash ?? undefined;
+
+    if (existingClaimId) {
+      await prisma.claim.updateMany({
+        where: {
+          id: existingClaimId,
+          status: { in: [ClaimStatus.PENDING, ClaimStatus.FAILED] },
+        },
+        data: {
+          status: ClaimStatus.SUBMITTED,
+          txHash,
+          amount: result.amount,
+          lastError: null,
+        },
+      });
+    } else {
+      await prisma.claim.create({
+        data: {
+          walletAddress: address,
+          status: ClaimStatus.SUBMITTED,
+          txHash,
+          amount: result.amount,
+        },
+      });
+    }
+  }
+
+  /**
+   * Records a failed claim attempt in the Claim ledger (status FAILED,
+   * retryable by the payout reconciliation worker).
+   */
+  private async recordClaimFailure(
+    address: string,
+    error: unknown,
+    existingClaimId: string | null
+  ): Promise<void> {
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+
+    if (existingClaimId) {
+      await prisma.claim.updateMany({
+        where: {
+          id: existingClaimId,
+          status: { in: [ClaimStatus.PENDING, ClaimStatus.FAILED] },
+        },
+        data: {
+          status: ClaimStatus.FAILED,
+          attempts: { increment: 1 },
+          lastError: message,
+        },
+      });
+    } else {
+      await prisma.claim.create({
+        data: {
+          walletAddress: address,
+          status: ClaimStatus.FAILED,
+          attempts: 1,
+          lastError: message,
+        },
+      });
+    }
   }
 }
 

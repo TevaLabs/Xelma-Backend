@@ -64,6 +64,7 @@ jest.mock("../config", () => ({
       roundsMockMode: false,
       dataMode: "mock",
       dataStore: "postgres",
+      safetyProfile: "development",
       enableSimulation: mockConfigState.enableSimulation,
       enableMultiplayerSocial: false,
     },
@@ -108,21 +109,21 @@ jest.mock("../config", () => ({
 function makeSimulationResult(overrides: Record<string, unknown> = {}) {
   return {
     roundId: "round-sim-1",
-    simulatedPrice: 55000,
+    simulatedPrice: "55000.00000000",
     mode: "UP_DOWN",
-    startPrice: 50000,
+    startPrice: "50000.00000000",
     winningSide: "UP",
     winningRange: null,
     predictions: [
-      { won: true, payout: 180, amount: 100, side: "UP" },
-      { won: false, payout: 0, amount: 150, side: "DOWN" },
+      { won: true, payout: "180.00000000", amount: "100.00000000", side: "UP" },
+      { won: false, payout: "0.00000000", amount: "150.00000000", side: "DOWN" },
     ],
     summary: {
       totalPredictions: 2,
       winners: 1,
       losers: 1,
       refunded: 0,
-      totalPayout: 180,
+      totalPayout: "180.00000000",
     },
     ...overrides,
   };
@@ -225,13 +226,18 @@ describe("POST /api/rounds/:id/simulate - ENABLE_SIMULATION flag and auth (Issue
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.body.roundId).toBe("round-sim-1");
+      expect(res.body.simulatedPrice).toBe("55000.00000000");
+      expect(res.body.startPrice).toBe("50000.00000000");
       expect(res.body.mode).toBe("UP_DOWN");
       expect(res.body.winningSide).toBe("UP");
       expect(res.body.predictions).toHaveLength(2);
+      expect(res.body.predictions[0].payout).toBe("180.00000000");
+      expect(res.body.predictions[0].amount).toBe("100.00000000");
       expect(res.body.summary).toMatchObject({
         totalPredictions: 2,
         winners: 1,
         losers: 1,
+        totalPayout: "180.00000000",
       });
       expect(mockSimulateRound).toHaveBeenCalledWith("round-sim-1", 55000);
     });

@@ -220,4 +220,43 @@ describe("Leaderboard Redis cache", () => {
       }
     },
   );
+
+  it("ranks Decimal(20,8) earnings stably near IEEE 754 float boundaries without precision loss (#1127)", async () => {
+    const {
+      encodeLeaderboardMember,
+      decodeLeaderboardMember,
+    } = await import("../lib/redis");
+
+    // In IEEE 754 double, 1000000000.00000001 and 1000000000.00000002 collapse
+    // to the exact same float (Number(a) === Number(b)).
+    const lower = "1000000000.00000001";
+    const higher = "1000000000.00000002";
+    expect(Number(lower)).toBe(Number(higher));
+
+    const entries = [
+      { userId: "u-neg-big", earnings: "-250.50000000" },
+      { userId: "u-neg-small", earnings: "-0.00000001" },
+      { userId: "u-zero", earnings: "0.00000000" },
+      { userId: "u-low", earnings: lower },
+      { userId: "u-high", earnings: higher },
+      { userId: "u-max", earnings: "999999999999.99999999" },
+    ];
+
+    // Simulate Redis ZRANGE ... REV (reverse ASCII byte order for equal score 0)
+    const encoded = entries.map((e) => encodeLeaderboardMember(e.earnings, e.userId));
+    const sortedDesc = [...encoded].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    const rankedUsers = sortedDesc.map((m) => decodeLeaderboardMember(m));
+
+    expect(rankedUsers.map((r) => r.userId)).toEqual([
+      "u-max",
+      "u-high",
+      "u-low",
+      "u-zero",
+      "u-neg-small",
+      "u-neg-big",
+    ]);
+    expect(rankedUsers[1]?.earnings).toBe("1000000000.00000002");
+    expect(rankedUsers[2]?.earnings).toBe("1000000000.00000001");
+    expect(rankedUsers[5]?.earnings).toBe("-250.50000000");
+  });
 });
