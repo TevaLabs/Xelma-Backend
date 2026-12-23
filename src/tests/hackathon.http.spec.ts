@@ -10,13 +10,23 @@ jest.mock('../services/stellar.service', () => ({
   verifySignature: jest.fn(),
 }));
 
-jest.mock('../services/soroban.service', () => ({
-  isReady: jest.fn().mockReturnValue(true),
-  getUserStats: jest.fn(),
-  getPendingWinnings: jest.fn(),
-  getBalance: jest.fn(),
-  getHealth: jest.fn(),
-}));
+jest.mock('../services/soroban.service', () => {
+  const isReady = jest.fn().mockReturnValue(true);
+  return {
+    __esModule: true,
+    isReady,
+    default: {
+      isReady,
+      getActiveRound: jest.fn(),
+      getUserStats: jest.fn(),
+      getPendingWinnings: jest.fn(),
+      getBalance: jest.fn(),
+      getHealth: jest.fn(),
+      placeBet: jest.fn().mockResolvedValue({ state: 'stub', txHash: undefined }),
+      placePrecisionBet: jest.fn().mockResolvedValue({ state: 'stub', txHash: undefined }),
+    },
+  };
+});
 
 import app from '../app';
 
@@ -27,12 +37,81 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
   const hackerToken = generateToken('hackathon-http-user', hackerWallet, UserRole.USER);
 
   beforeAll(async () => {
-    await prisma.user.create({
-      data: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    await prisma.user.upsert({
+      where: { id: 'hackathon-http-user' },
+      update: { walletAddress: hackerWallet },
+      create: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    });
+    await prisma.round.upsert({
+      where: { id: 'btc-updown-live' },
+      update: { mode: 'UP_DOWN', status: 'ACTIVE' },
+      create: {
+        id: 'btc-updown-live',
+        mode: 'UP_DOWN',
+        status: 'ACTIVE',
+        startPrice: 67420,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 3 * 60 * 1000),
+      },
+    });
+    await prisma.round.upsert({
+      where: { id: 'eth-precision-live' },
+      update: { mode: 'LEGENDS', status: 'ACTIVE' },
+      create: {
+        id: 'eth-precision-live',
+        mode: 'LEGENDS',
+        status: 'ACTIVE',
+        startPrice: 3241,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 12 * 60 * 1000),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'btc-updown-live' },
+      update: { status: 'live', mode: 'updown' },
+      create: {
+        id: 'btc-updown-live',
+        asset: 'BTC',
+        mode: 'updown',
+        status: 'live',
+        startPrice: 67420,
+        poolUp: 2800,
+        poolDown: 1400,
+        totalPool: 4200,
+        predictionCount: 0,
+        closesAt: new Date(Date.now() + 3 * 60 * 1000).toISOString(),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'eth-precision-live' },
+      update: { status: 'live', mode: 'precision' },
+      create: {
+        id: 'eth-precision-live',
+        asset: 'ETH',
+        mode: 'precision',
+        status: 'live',
+        startPrice: 3241,
+        poolUp: 0,
+        poolDown: 0,
+        totalPool: 1800,
+        predictionCount: 22,
+        closesAt: new Date(Date.now() + 12 * 60 * 1000).toISOString(),
+      },
     });
   });
 
   afterAll(async () => {
+    await prisma.bet.deleteMany({
+      where: { roundId: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
+    await prisma.round.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
+    await prisma.mockBet.deleteMany({ where: { address: hackerWallet } });
+    await prisma.mockLeaderboard.deleteMany({ where: { address: hackerWallet } });
+    await prisma.mockRound.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
     await prisma.user.deleteMany({ where: { walletAddress: hackerWallet } });
   });
 
@@ -182,12 +261,14 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
         expect(rounds[0]).toEqual(
           expect.objectContaining({
             id: expect.any(String),
-            asset: expect.any(String),
             mode: expect.any(String),
             status: expect.any(String),
             startPrice: expect.any(String),
           })
         );
+        if (rounds[0].source === 'mock') {
+          expect(rounds[0].asset).toEqual(expect.any(String));
+        }
       }
     });
   });

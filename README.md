@@ -1925,6 +1925,28 @@ The deployment workflow calls CI as a prerequisite (reusable workflow) and only 
 
 Both environments can be deployed manually via **Actions > Deploy > Run workflow**, selecting the target environment from the dropdown.
 
+#### Deployment Smoke Check
+
+After deployment, verify the notifications unread-count endpoint with:
+
+```bash
+API_BASE_URL=https://staging.xelma.io node scripts/smoke-test.js
+```
+
+`API_BASE_URL` is optional and defaults to `http://localhost:3000`. Without
+credentials, the smoke check expects
+`GET /api/notifications/unread-count` to return `401`; this confirms the route
+is mounted and protected without requiring a secret. To also verify the
+authenticated response shape, provide a valid bearer JWT for an existing user
+as `SMOKE_TOKEN`:
+
+```bash
+API_BASE_URL=https://staging.xelma.io SMOKE_TOKEN="$SMOKE_TOKEN" node scripts/smoke-test.js
+```
+
+The authenticated check requires the token's user to exist in the target
+environment. `SMOKE_TOKEN` is optional and is not required by CI.
+
 ### Environment Configuration
 
 Each environment (`staging`, `production`) must have the following configured in **GitHub Settings > Environments**:
