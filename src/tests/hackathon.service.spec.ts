@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
 import { Decimal } from '@prisma/client/runtime/library';
 
-// Declared with `var` and assigned inside the hoisted prisma mock factory so
-// Jest's mock hoisting cannot place the factory before initialisation (TDZ).
-var mockMockLeaderboard: Map<string, any>;
-var mockMockRounds: Map<string, any>;
+// Assigned inside the hoisted Prisma mock factory after the mock declarations
+// are initialized.
+let mockMockLeaderboard: Map<string, any>;
+let mockMockRounds: Map<string, any>;
 
 const mockPools: Map<string, { poolUp: Decimal; poolDown: Decimal }> = new Map();
 const mockUsers: Map<string, Decimal> = new Map();

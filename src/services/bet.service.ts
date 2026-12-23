@@ -77,6 +77,7 @@ export interface RoundReconciliationReport {
 }
 
 export class BetService {
+  // DATA_MODE does not select the bet path; only BET_STUB_MODE does.
   private isStubMode(): boolean {
     return process.env.BET_STUB_MODE === 'true';
   }
@@ -103,6 +104,26 @@ export class BetService {
         where: { id: requestedRoundId },
         select: { id: true, mode: true },
       });
+
+      if (!round) {
+        const mockRound = await (tx as any).mockRound?.findUnique({
+          where: { id: requestedRoundId },
+        });
+        if (mockRound) {
+          const mockMode =
+            mockRound.mode === 'updown'
+              ? 'UP_DOWN'
+              : mockRound.mode === 'precision'
+                ? 'LEGENDS'
+                : null;
+          if (mockMode !== gameMode) {
+            throw new ValidationError(
+              `Round ${requestedRoundId} is a ${mockRound.mode} round and does not accept ${gameMode} bets`
+            );
+          }
+          return null;
+        }
+      }
 
       if (!round) {
         throw new NotFoundError(`Round ${requestedRoundId} not found`);
