@@ -1562,7 +1562,16 @@ npm run test:load
 
 ### Redis Socket.IO adapter integration test
 
-src/tests/redis-adapter.spec.ts proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is skipped automatically when REDIS_URL is not set, so it never blocks the default unit test run.
+`src/tests/redis-adapter.spec.ts` proves that Socket.IO room broadcasts fan out across two independent server instances via the Redis adapter (simulating a multi-instance deployment). It is skipped automatically when `REDIS_URL` is not set, so it never blocks the default unit or database integration test runs.
+
+In CI, `.github/workflows/ci.yml` runs an isolated optional job (`test (redis adapter)`) backed by a `redis:7-alpine` service container with `REDIS_URL=redis://localhost:6379` and `REQUIRE_REDIS_ADAPTER_TEST=true` (preventing a false green if Redis config is removed).
+
+To run it locally:
+
+```bash
+docker compose up -d redis
+REDIS_URL=redis://localhost:6379 npm run test:redis-adapter
+```
 
 ### Distributed idempotency lock tests (Issue #493)
 
@@ -1579,13 +1588,6 @@ docker compose up -d postgres redis
 npm run test:integration
 ```
 
-To run it locally:
-
-```bash
-docker compose up -d redis
-REDIS_URL=redis://localhost:6379 npx jest --testPathPattern=redis-adapter
-```
-
 Coverage thresholds are enforced in `jest.config.ts`. The current floors are:
 
 - Branches: 70%
@@ -1593,7 +1595,7 @@ Coverage thresholds are enforced in `jest.config.ts`. The current floors are:
 - Lines: 35%
 - Statements: 35%
 
-CI runs `npm run test:unit:coverage` (unit tests with coverage upload) and `npm run test:integration` (integration tests against PostgreSQL and Redis service containers) as separate parallel jobs.
+CI runs `npm run test:unit:coverage` (unit tests with coverage upload), `npm run test:integration` (integration tests against a PostgreSQL service container), `npm run test:hackathon:http` (hackathon HTTP suite), and the optional `npm run test:redis-adapter` job (Socket.IO Redis adapter fanout against a `redis:7-alpine` service container) as separate parallel jobs.
 
 ### Load test harness
 

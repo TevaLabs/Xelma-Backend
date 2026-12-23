@@ -1,6 +1,21 @@
 import { prisma } from "../lib/prisma";
 import logger from "../utils/logger";
 import { cleanupExpiredIdempotencyKeys } from "../utils/idempotency.util";
+import {
+  retentionRowsDeletedTotal,
+  retentionRunFailuresTotal,
+} from "../metrics/application.metrics";
+
+export const RETENTION_TABLES = {
+  authChallenges: "auth_challenges",
+  chatMessages: "chat_messages",
+  auditLogs: "audit_logs",
+  idempotencyKeys: "idempotency_keys",
+  multiplayerSessions: "multiplayer_sessions",
+} as const;
+
+export type RetentionTable =
+  (typeof RETENTION_TABLES)[keyof typeof RETENTION_TABLES];
 
 interface RetentionPolicy {
   enabled: boolean;
@@ -105,6 +120,10 @@ class RetentionService {
       });
 
       const executionTime = Date.now() - startTime;
+      retentionRowsDeletedTotal.inc(
+        { table: RETENTION_TABLES.authChallenges },
+        Math.max(0, result.count),
+      );
 
       logger.info(
         `Auth challenges cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
@@ -117,6 +136,7 @@ class RetentionService {
         executionTime,
       };
     } catch (error) {
+      retentionRunFailuresTotal.inc({ table: RETENTION_TABLES.authChallenges });
       logger.error("Failed to cleanup auth challenges:", error);
       throw error;
     }
@@ -156,6 +176,10 @@ class RetentionService {
       });
 
       const executionTime = Date.now() - startTime;
+      retentionRowsDeletedTotal.inc(
+        { table: RETENTION_TABLES.chatMessages },
+        Math.max(0, result.count),
+      );
 
       logger.info(
         `Chat messages cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
@@ -168,6 +192,7 @@ class RetentionService {
         executionTime,
       };
     } catch (error) {
+      retentionRunFailuresTotal.inc({ table: RETENTION_TABLES.chatMessages });
       logger.error("Failed to cleanup chat messages:", error);
       throw error;
     }
@@ -207,6 +232,10 @@ class RetentionService {
       });
 
       const executionTime = Date.now() - startTime;
+      retentionRowsDeletedTotal.inc(
+        { table: RETENTION_TABLES.auditLogs },
+        Math.max(0, result.count),
+      );
 
       logger.info(
         `Audit logs cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
@@ -219,6 +248,7 @@ class RetentionService {
         executionTime,
       };
     } catch (error) {
+      retentionRunFailuresTotal.inc({ table: RETENTION_TABLES.auditLogs });
       logger.error("Failed to cleanup audit logs:", error);
       throw error;
     }
@@ -260,6 +290,10 @@ class RetentionService {
       });
 
       const executionTime = Date.now() - startTime;
+      retentionRowsDeletedTotal.inc(
+        { table: RETENTION_TABLES.multiplayerSessions },
+        Math.max(0, result.count),
+      );
 
       logger.info(
         `Multiplayer sessions cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
@@ -272,7 +306,41 @@ class RetentionService {
         executionTime,
       };
     } catch (error) {
+      retentionRunFailuresTotal.inc({
+        table: RETENTION_TABLES.multiplayerSessions,
+      });
       logger.error("Failed to cleanup multiplayer sessions:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Clean up expired idempotency keys
+   */
+  async cleanupIdempotencyKeys(): Promise<RetentionResult> {
+    const startTime = Date.now();
+    const cutoffDate = new Date();
+
+    try {
+      const deletedCount = await cleanupExpiredIdempotencyKeys();
+      const executionTime = Date.now() - startTime;
+
+      retentionRowsDeletedTotal.inc(
+        { table: RETENTION_TABLES.idempotencyKeys },
+        Math.max(0, deletedCount),
+      );
+
+      return {
+        entity: "idempotencyKeys",
+        deletedCount,
+        cutoffDate,
+        executionTime,
+      };
+    } catch (error) {
+      retentionRunFailuresTotal.inc({
+        table: RETENTION_TABLES.idempotencyKeys,
+      });
+      logger.error("Failed to cleanup idempotency keys:", error);
       throw error;
     }
   }
@@ -299,14 +367,8 @@ class RetentionService {
       results.push(auditResult);
 
       // Run idempotency keys cleanup
-      const idempotencyStartTime = Date.now();
-      const deletedIdempotencyKeys = await cleanupExpiredIdempotencyKeys();
-      results.push({
-        entity: "idempotencyKeys",
-        deletedCount: deletedIdempotencyKeys,
-        cutoffDate: new Date(),
-        executionTime: Date.now() - idempotencyStartTime,
-      });
+      const idempotencyResult = await this.cleanupIdempotencyKeys();
+      results.push(idempotencyResult);
 
       // Run multiplayer sessions cleanup
       const multiplayerResult = await this.cleanupMultiplayerSessions();

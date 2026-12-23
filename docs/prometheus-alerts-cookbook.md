@@ -24,6 +24,8 @@ wallet addresses, user IDs, round IDs, request bodies, or secrets.
 | `soroban_rpc_duration_seconds` | `operation` | RPC latency, including retries and breaker overhead |
 | `circuit_breaker_state` | `breaker`, `state` | One-hot current breaker state (`closed`, `open`, `half-open`) |
 | `circuit_breaker_state_changes_total` | `breaker`, `from_state`, `to_state`, `reason` | Breaker transitions |
+| `retention_rows_deleted_total` | `table` | Rows deleted by the retention job per table (`auth_challenges`, `chat_messages`, `audit_logs`, `idempotency_keys`, `multiplayer_sessions`) (Issue #1213) |
+| `retention_run_failures_total` | `table` | Failed retention cleanup runs per table (Issue #1213) |
 
 Scheduler leader-election metrics (`distributed_lock_*`) and their alert rules
 live in [multi-instance-deployment.md](./multi-instance-deployment.md).
@@ -188,6 +190,21 @@ groups:
           description: >-
             Breaker {{ $labels.breaker }} changed state repeatedly. Investigate
             intermittent RPC failures, timeouts, or an unhealthy upstream.
+
+  - name: xelma-retention
+    rules:
+      - alert: XelmaRetentionRunFailures
+        expr: |
+          increase(retention_run_failures_total{job="xelma-backend"}[24h]) > 0
+        labels:
+          severity: warning
+          component: retention
+        annotations:
+          summary: Retention cleanup failed for {{ $labels.table }}
+          description: >-
+            One or more scheduled retention batches failed for table
+            {{ $labels.table }}. Inspect database connectivity and retention logs
+            before unbounded table growth occurs.
 ```
 
 ## Recommended thresholds
