@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
 import request from "supertest";
-import express, { Express } from "express";
+import express, { Express, Request, Response } from "express";
 import { requestIdMiddleware } from "../middleware/requestId.middleware";
 import { errorHandler } from "../middleware/errorHandler.middleware";
 import logger from "../utils/logger";
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Test suite for requestId propagation through logging
@@ -229,7 +232,7 @@ describe("requestId middleware and logging propagation", () => {
       expect(res.body.isGenerated).toBe(true);
     });
 
-    it("should handle very long X-Request-ID values", async () => {
+    it("should replace overlong X-Request-ID values with a UUID", async () => {
       app.get("/test", (req, res) => {
         const requestId = (req as any).requestId;
         res.json({ requestId });
@@ -240,7 +243,70 @@ describe("requestId middleware and logging propagation", () => {
         .get("/test")
         .set("X-Request-ID", longId);
 
-      expect(res.body.requestId).toBe(longId);
+      expect(res.body.requestId).not.toBe(longId);
+      expect(UUID_REGEX.test(res.body.requestId)).toBe(true);
+      expect(res.header["x-request-id"]).toBe(res.body.requestId);
+    });
+
+    it("should preserve a valid upstream X-Request-ID", async () => {
+      app.get("/test", (req, res) => {
+        const requestId = (req as any).requestId;
+        res.json({ requestId });
+      });
+
+      const validId = "upstream.Trace_ID-12345678";
+      const res = await request(app)
+        .get("/test")
+        .set("X-Request-ID", validId);
+
+      expect(res.body.requestId).toBe(validId);
+      expect(res.header["x-request-id"]).toBe(validId);
+    });
+
+    it("should replace control characters in X-Request-ID with a UUID", () => {
+      const req = {
+        headers: { "x-request-id": "valid-id\r\nX-Injected: evil" },
+      } as unknown as Request;
+      const set = jest.fn();
+      const res = { set } as unknown as Response;
+      const next = jest.fn();
+
+      requestIdMiddleware(req, res, next);
+
+      const requestId = (req as any).requestId;
+      expect(UUID_REGEX.test(requestId)).toBe(true);
+      expect(set).toHaveBeenCalledWith("X-Request-ID", requestId);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it("should replace array-valued X-Request-ID headers with a UUID", () => {
+      const req = {
+        headers: {
+          "x-request-id": ["valid-request-id-one", "valid-request-id-two"],
+        },
+      } as unknown as Request;
+      const set = jest.fn();
+      const res = { set } as unknown as Response;
+      const next = jest.fn();
+
+      requestIdMiddleware(req, res, next);
+
+      const requestId = (req as any).requestId;
+      expect(UUID_REGEX.test(requestId)).toBe(true);
+      expect(set).toHaveBeenCalledWith("X-Request-ID", requestId);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it("should replace short X-Request-ID values with a UUID", async () => {
+      app.get("/test", (req, res) => {
+        const requestId = (req as any).requestId;
+        res.json({ requestId });
+      });
+
+      const res = await request(app).get("/test").set("X-Request-ID", "short");
+
+      expect(res.body.requestId).not.toBe("short");
+      expect(UUID_REGEX.test(res.body.requestId)).toBe(true);
     });
   });
 
