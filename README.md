@@ -1068,10 +1068,18 @@ Required env vars for parity (matches what Render's environment supplies):
 | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
 | `NODE_ENV=production`                                                    | Set by the script. Enables strict CORS and production logging. |
 | `CLIENT_URL`                                                             | **Required.** Strict CORS will reject all origins if unset.    |
-| `ALLOWED_ORIGINS`                                                        | Optional comma-separated extra origins.                        |
+| `ALLOWED_ORIGINS`                                                        | Optional comma-separated extra origins; see wildcards below.   |
 | `JWT_SECRET`                                                             | Required for startup. Use a cryptographically strong value.    |
 | `DATABASE_URL`                                                           | Required. Point at a local Postgres.                           |
 | `SOROBAN_CONTRACT_ID` / `SOROBAN_ADMIN_SECRET` / `SOROBAN_ORACLE_SECRET` | Optional; only needed if you want on-chain calls.              |
+
+`ALLOWED_ORIGINS` entries may use a wildcard subdomain, such as
+`https://*.example.com`. The wildcard must be the whole leftmost label and
+matches exactly one label: it allows `https://app.example.com`, but not
+`https://example.com`, `https://a.b.example.com`, another scheme, or another
+port (`http://*.example.com:8080` names a port explicitly). The fixed part
+needs at least two labels, so `https://*.com` is refused. Any other entry
+containing `*` stops startup with an error instead of widening the allowlist.
 
 If you hit a CORS error from your frontend in this mode, hit
 `GET /api/admin/cors-diagnostics?origin=<your-origin>` with an admin
