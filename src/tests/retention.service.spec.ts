@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma";
-import retentionService from "../services/retention.service";
+import retentionService, { RetentionService } from "../services/retention.service";
 import logger from "../utils/logger";
 
 // Mock logger
@@ -179,8 +179,11 @@ describe("RetentionService", () => {
     });
 
     it("should handle large deletion counts", async () => {
-      const mockDeleteResult = { count: 10000 };
-      jest.spyOn(prisma.message, "deleteMany").mockResolvedValue(mockDeleteResult);
+      jest
+        .spyOn(prisma.message, "deleteMany")
+        .mockReset()
+        .mockResolvedValueOnce({ count: 10000 })
+        .mockResolvedValue({ count: 0 });
 
       const result = await retentionService.cleanupChatMessages();
 
@@ -241,8 +244,11 @@ describe("RetentionService", () => {
     });
 
     it("should handle large deletion counts", async () => {
-      const mockDeleteResult = { count: 50000 };
-      jest.spyOn(prisma.auditLog, "deleteMany").mockResolvedValue(mockDeleteResult);
+      jest
+        .spyOn(prisma.auditLog, "deleteMany")
+        .mockReset()
+        .mockResolvedValueOnce({ count: 50000 })
+        .mockResolvedValue({ count: 0 });
 
       const result = await retentionService.cleanupAuditLogs();
 
@@ -512,6 +518,230 @@ describe("RetentionService", () => {
       expect(logger.info).toHaveBeenCalledWith(
         expect.stringMatching(/\d+ms/),
       );
+    });
+  });
+});
+
+describe("RetentionService batching, cutoffs and dry-run", () => {
+  const RETENTION_ENV_KEYS = [
+    "RETENTION_DRY_RUN",
+    "RETENTION_BATCH_SIZE",
+    "RETENTION_AUTH_CHALLENGES_ENABLED",
+    "RETENTION_AUTH_CHALLENGES_TTL_DAYS",
+    "RETENTION_CHAT_MESSAGES_ENABLED",
+    "RETENTION_CHAT_MESSAGES_TTL_DAYS",
+    "RETENTION_AUDIT_LOGS_ENABLED",
+    "RETENTION_AUDIT_LOGS_TTL_DAYS",
+    "RETENTION_MULTIPLAYER_SESSIONS_ENABLED",
+    "RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS",
+  ];
+
+  function withRetentionEnv(overrides: Record<string, string>): RetentionService {
+    for (const key of RETENTION_ENV_KEYS) {
+      delete process.env[key];
+    }
+    Object.assign(process.env, overrides);
+    return new RetentionService();
+  }
+
+  afterEach(() => {
+    for (const key of RETENTION_ENV_KEYS) {
+      delete process.env[key];
+    }
+    jest.useRealTimers();
+  });
+
+  describe("cutoff calculation", () => {
+    it("computes cutoff dates from each table TTL", async () => {
+      jest.useFakeTimers();
+      const now = new Date("2026-06-15T12:00:00.000Z");
+      jest.setSystemTime(now);
+
+      const service = withRetentionEnv({
+        RETENTION_AUTH_CHALLENGES_TTL_DAYS: "3",
+        RETENTION_CHAT_MESSAGES_TTL_DAYS: "10",
+        RETENTION_AUDIT_LOGS_TTL_DAYS: "45",
+        RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS: "14",
+      });
+
+      const expected = (days: number) => {
+        const d = new Date(now);
+        d.setDate(d.getDate() - days);
+        return d;
+      };
+
+      jest.spyOn(prisma.authChallenge, "deleteMany").mockResolvedValue({ count: 0 });
+      jest.spyOn(prisma.message, "deleteMany").mockResolvedValue({ count: 0 });
+      jest.spyOn(prisma.auditLog, "deleteMany").mockResolvedValue({ count: 0 });
+      jest.spyOn(prisma.multiplayerSession, "deleteMany").mockResolvedValue({ count: 0 });
+
+      const auth = await service.cleanupAuthChallenges();
+      const chat = await service.cleanupChatMessages();
+      const audit = await service.cleanupAuditLogs();
+      const multiplayer = await service.cleanupMultiplayerSessions();
+
+      expect(auth.cutoffDate.getTime()).toBe(expected(3).getTime());
+      expect(chat.cutoffDate.getTime()).toBe(expected(10).getTime());
+      expect(audit.cutoffDate.getTime()).toBe(expected(45).getTime());
+      expect(multiplayer.cutoffDate.getTime()).toBe(expected(14).getTime());
+
+      expect(prisma.authChallenge.deleteMany).toHaveBeenCalledWith({
+        where: {
+          OR: [
+            { expiresAt: { lt: now } },
+            { createdAt: { lt: expected(3) } },
+          ],
+        },
+      });
+      expect(prisma.message.deleteMany).toHaveBeenCalledWith({
+        where: { createdAt: { lt: expected(10) } },
+      });
+      expect(prisma.auditLog.deleteMany).toHaveBeenCalledWith({
+        where: { timestamp: { lt: expected(45) } },
+      });
+      expect(prisma.multiplayerSession.deleteMany).toHaveBeenCalledWith({
+        where: { disconnectedAt: { not: null, lt: expected(14) } },
+      });
+    });
+  });
+
+  describe("batch deletion", () => {
+    it("loops until a batch returns fewer than batchSize rows", async () => {
+      const service = withRetentionEnv({ RETENTION_BATCH_SIZE: "2" });
+      const deleteSpy = jest.spyOn(prisma.message, "deleteMany");
+      deleteSpy
+        .mockReset()
+        .mockResolvedValueOnce({ count: 2 })
+        .mockResolvedValueOnce({ count: 2 })
+        .mockResolvedValueOnce({ count: 1 })
+        .mockResolvedValue({ count: 0 });
+
+      const result = await service.cleanupChatMessages();
+
+      expect(deleteSpy).toHaveBeenCalledTimes(3);
+      expect(result.deletedCount).toBe(5);
+    });
+
+    it("stops after a single batch when fewer than batchSize rows are returned", async () => {
+      const service = withRetentionEnv({ RETENTION_BATCH_SIZE: "10" });
+      const deleteSpy = jest
+        .spyOn(prisma.auditLog, "deleteMany")
+        .mockReset()
+        .mockResolvedValue({ count: 3 });
+
+      const result = await service.cleanupAuditLogs();
+
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(result.deletedCount).toBe(3);
+    });
+
+    it("terminates when a full batch is followed by an empty batch", async () => {
+      const service = withRetentionEnv({ RETENTION_BATCH_SIZE: "4" });
+      const deleteSpy = jest.spyOn(prisma.multiplayerSession, "deleteMany");
+      deleteSpy
+        .mockReset()
+        .mockResolvedValueOnce({ count: 4 })
+        .mockResolvedValueOnce({ count: 0 })
+        .mockResolvedValue({ count: 0 });
+
+      const result = await service.cleanupMultiplayerSessions();
+
+      expect(deleteSpy).toHaveBeenCalledTimes(2);
+      expect(result.deletedCount).toBe(4);
+    });
+  });
+
+  describe("disabled flags", () => {
+    it("skips all tables whose retention policy is disabled", async () => {
+      const service = withRetentionEnv({
+        RETENTION_AUTH_CHALLENGES_ENABLED: "false",
+        RETENTION_CHAT_MESSAGES_ENABLED: "false",
+        RETENTION_AUDIT_LOGS_ENABLED: "false",
+        RETENTION_MULTIPLAYER_SESSIONS_ENABLED: "false",
+      });
+
+      const authDelete = jest.spyOn(prisma.authChallenge, "deleteMany");
+      const chatDelete = jest.spyOn(prisma.message, "deleteMany");
+      const auditDelete = jest.spyOn(prisma.auditLog, "deleteMany");
+      const multiplayerDelete = jest.spyOn(prisma.multiplayerSession, "deleteMany");
+
+      const auth = await service.cleanupAuthChallenges();
+      const chat = await service.cleanupChatMessages();
+      const audit = await service.cleanupAuditLogs();
+      const multiplayer = await service.cleanupMultiplayerSessions();
+
+      expect(authDelete).not.toHaveBeenCalled();
+      expect(chatDelete).not.toHaveBeenCalled();
+      expect(auditDelete).not.toHaveBeenCalled();
+      expect(multiplayerDelete).not.toHaveBeenCalled();
+      expect(auth.deletedCount).toBe(0);
+      expect(chat.deletedCount).toBe(0);
+      expect(audit.deletedCount).toBe(0);
+      expect(multiplayer.deletedCount).toBe(0);
+    });
+  });
+
+  describe("dry-run mode", () => {
+    it("counts eligible rows and deletes nothing when RETENTION_DRY_RUN=true", async () => {
+      const service = withRetentionEnv({
+        RETENTION_DRY_RUN: "true",
+        RETENTION_BATCH_SIZE: "2",
+      });
+
+      jest.spyOn(prisma.authChallenge, "count").mockResolvedValue(11);
+      jest.spyOn(prisma.message, "count").mockResolvedValue(22);
+      jest.spyOn(prisma.auditLog, "count").mockResolvedValue(33);
+      jest.spyOn(prisma.multiplayerSession, "count").mockResolvedValue(44);
+
+      const authDelete = jest.spyOn(prisma.authChallenge, "deleteMany");
+      const chatDelete = jest.spyOn(prisma.message, "deleteMany");
+      const auditDelete = jest.spyOn(prisma.auditLog, "deleteMany");
+      const multiplayerDelete = jest.spyOn(prisma.multiplayerSession, "deleteMany");
+
+      const results = await service.runAllPolicies();
+
+      expect(authDelete).not.toHaveBeenCalled();
+      expect(chatDelete).not.toHaveBeenCalled();
+      expect(auditDelete).not.toHaveBeenCalled();
+      expect(multiplayerDelete).not.toHaveBeenCalled();
+
+      expect(results.find((r) => r.entity === "authChallenges")).toMatchObject({
+        deletedCount: 0,
+        wouldDeleteCount: 11,
+      });
+      expect(results.find((r) => r.entity === "chatMessages")).toMatchObject({
+        deletedCount: 0,
+        wouldDeleteCount: 22,
+      });
+      expect(results.find((r) => r.entity === "auditLogs")).toMatchObject({
+        deletedCount: 0,
+        wouldDeleteCount: 33,
+      });
+      expect(results.find((r) => r.entity === "multiplayerSessions")).toMatchObject({
+        deletedCount: 0,
+        wouldDeleteCount: 44,
+      });
+      expect(results.find((r) => r.entity === "idempotencyKeys")?.deletedCount).toBe(0);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("[DRY RUN] Chat messages cleanup: would delete 22 records"),
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("110 records would be deleted"),
+      );
+    });
+
+    it("keeps normal delete behavior by default", async () => {
+      const service = withRetentionEnv({});
+      const deleteSpy = jest
+        .spyOn(prisma.message, "deleteMany")
+        .mockReset()
+        .mockResolvedValue({ count: 2 });
+
+      const result = await service.cleanupChatMessages();
+
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(result.deletedCount).toBe(2);
+      expect(result.wouldDeleteCount).toBeUndefined();
     });
   });
 });

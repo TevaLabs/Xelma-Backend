@@ -9,6 +9,7 @@ interface RetentionPolicy {
 }
 
 interface RetentionConfig {
+  dryRun: boolean;
   authChallenges: RetentionPolicy;
   chatMessages: RetentionPolicy;
   auditLogs: RetentionPolicy;
@@ -20,14 +21,21 @@ interface RetentionResult {
   deletedCount: number;
   cutoffDate: Date;
   executionTime: number;
+  wouldDeleteCount?: number;
 }
 
-class RetentionService {
+interface BatchDeleteDelegate {
+  deleteMany(args: { where: Record<string, unknown> }): Promise<{ count: number }>;
+  count(args: { where: Record<string, unknown> }): Promise<number>;
+}
+
+export class RetentionService {
   private config: RetentionConfig;
 
   constructor() {
     // Load configuration from environment variables with defaults
     this.config = {
+      dryRun: process.env.RETENTION_DRY_RUN === "true",
       authChallenges: {
         enabled: process.env.RETENTION_AUTH_CHALLENGES_ENABLED !== "false",
         ttlDays: parseInt(process.env.RETENTION_AUTH_CHALLENGES_TTL_DAYS || "7", 10),
@@ -62,6 +70,32 @@ class RetentionService {
   }
 
   /**
+   * Delete matching rows in batches, or count them without deleting in dry-run mode.
+   * The loop stops as soon as a batch returns fewer rows than the batch size.
+   */
+  private async executeDeletion(
+    delegate: BatchDeleteDelegate,
+    where: Record<string, unknown>,
+    policy: RetentionPolicy,
+  ): Promise<{ deletedCount: number; wouldDeleteCount?: number }> {
+    if (this.config.dryRun) {
+      const count = await delegate.count({ where });
+      return { deletedCount: 0, wouldDeleteCount: count };
+    }
+
+    let deletedCount = 0;
+    let batchCount = 0;
+
+    do {
+      const result = await delegate.deleteMany({ where });
+      batchCount = result.count;
+      deletedCount += result.count;
+    } while (batchCount >= policy.batchSize);
+
+    return { deletedCount };
+  }
+
+  /**
    * Clean up expired auth challenges
    */
   async cleanupAuthChallenges(): Promise<RetentionResult> {
@@ -87,8 +121,9 @@ class RetentionService {
       );
 
       // Delete expired challenges (both by expiresAt and by createdAt for safety)
-      const result = await prisma.authChallenge.deleteMany({
-        where: {
+      const { deletedCount, wouldDeleteCount } = await this.executeDeletion(
+        prisma.authChallenge as unknown as BatchDeleteDelegate,
+        {
           OR: [
             {
               expiresAt: {
@@ -102,19 +137,27 @@ class RetentionService {
             },
           ],
         },
-      });
+        policy,
+      );
 
       const executionTime = Date.now() - startTime;
 
-      logger.info(
-        `Auth challenges cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
-      );
+      if (this.config.dryRun) {
+        logger.info(
+          `[DRY RUN] Auth challenges cleanup: would delete ${wouldDeleteCount} records (cutoff: ${cutoffDate.toISOString()})`,
+        );
+      } else {
+        logger.info(
+          `Auth challenges cleanup completed: Deleted ${deletedCount} records in ${executionTime}ms`,
+        );
+      }
 
       return {
         entity: "authChallenges",
-        deletedCount: result.count,
+        deletedCount,
         cutoffDate,
         executionTime,
+        ...(wouldDeleteCount !== undefined ? { wouldDeleteCount } : {}),
       };
     } catch (error) {
       logger.error("Failed to cleanup auth challenges:", error);
@@ -147,25 +190,34 @@ class RetentionService {
         `Starting chat messages cleanup (TTL: ${policy.ttlDays} days, cutoff: ${cutoffDate.toISOString()})`,
       );
 
-      const result = await prisma.message.deleteMany({
-        where: {
+      const { deletedCount, wouldDeleteCount } = await this.executeDeletion(
+        prisma.message as unknown as BatchDeleteDelegate,
+        {
           createdAt: {
             lt: cutoffDate,
           },
         },
-      });
+        policy,
+      );
 
       const executionTime = Date.now() - startTime;
 
-      logger.info(
-        `Chat messages cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
-      );
+      if (this.config.dryRun) {
+        logger.info(
+          `[DRY RUN] Chat messages cleanup: would delete ${wouldDeleteCount} records (cutoff: ${cutoffDate.toISOString()})`,
+        );
+      } else {
+        logger.info(
+          `Chat messages cleanup completed: Deleted ${deletedCount} records in ${executionTime}ms`,
+        );
+      }
 
       return {
         entity: "chatMessages",
-        deletedCount: result.count,
+        deletedCount,
         cutoffDate,
         executionTime,
+        ...(wouldDeleteCount !== undefined ? { wouldDeleteCount } : {}),
       };
     } catch (error) {
       logger.error("Failed to cleanup chat messages:", error);
@@ -198,25 +250,34 @@ class RetentionService {
         `Starting audit logs cleanup (TTL: ${policy.ttlDays} days, cutoff: ${cutoffDate.toISOString()})`,
       );
 
-      const result = await prisma.auditLog.deleteMany({
-        where: {
+      const { deletedCount, wouldDeleteCount } = await this.executeDeletion(
+        prisma.auditLog as unknown as BatchDeleteDelegate,
+        {
           timestamp: {
             lt: cutoffDate,
           },
         },
-      });
+        policy,
+      );
 
       const executionTime = Date.now() - startTime;
 
-      logger.info(
-        `Audit logs cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
-      );
+      if (this.config.dryRun) {
+        logger.info(
+          `[DRY RUN] Audit logs cleanup: would delete ${wouldDeleteCount} records (cutoff: ${cutoffDate.toISOString()})`,
+        );
+      } else {
+        logger.info(
+          `Audit logs cleanup completed: Deleted ${deletedCount} records in ${executionTime}ms`,
+        );
+      }
 
       return {
         entity: "auditLogs",
-        deletedCount: result.count,
+        deletedCount,
         cutoffDate,
         executionTime,
+        ...(wouldDeleteCount !== undefined ? { wouldDeleteCount } : {}),
       };
     } catch (error) {
       logger.error("Failed to cleanup audit logs:", error);
@@ -250,26 +311,35 @@ class RetentionService {
         `Starting multiplayer sessions cleanup (TTL: ${policy.ttlDays} days, cutoff: ${cutoffDate.toISOString()})`,
       );
 
-      const result = await prisma.multiplayerSession.deleteMany({
-        where: {
+      const { deletedCount, wouldDeleteCount } = await this.executeDeletion(
+        prisma.multiplayerSession as unknown as BatchDeleteDelegate,
+        {
           disconnectedAt: {
             not: null,
             lt: cutoffDate,
           },
         },
-      });
+        policy,
+      );
 
       const executionTime = Date.now() - startTime;
 
-      logger.info(
-        `Multiplayer sessions cleanup completed: Deleted ${result.count} records in ${executionTime}ms`,
-      );
+      if (this.config.dryRun) {
+        logger.info(
+          `[DRY RUN] Multiplayer sessions cleanup: would delete ${wouldDeleteCount} records (cutoff: ${cutoffDate.toISOString()})`,
+        );
+      } else {
+        logger.info(
+          `Multiplayer sessions cleanup completed: Deleted ${deletedCount} records in ${executionTime}ms`,
+        );
+      }
 
       return {
         entity: "multiplayerSessions",
-        deletedCount: result.count,
+        deletedCount,
         cutoffDate,
         executionTime,
+        ...(wouldDeleteCount !== undefined ? { wouldDeleteCount } : {}),
       };
     } catch (error) {
       logger.error("Failed to cleanup multiplayer sessions:", error);
@@ -300,7 +370,9 @@ class RetentionService {
 
       // Run idempotency keys cleanup
       const idempotencyStartTime = Date.now();
-      const deletedIdempotencyKeys = await cleanupExpiredIdempotencyKeys();
+      const deletedIdempotencyKeys = this.config.dryRun
+        ? 0
+        : await cleanupExpiredIdempotencyKeys();
       results.push({
         entity: "idempotencyKeys",
         deletedCount: deletedIdempotencyKeys,
@@ -315,9 +387,19 @@ class RetentionService {
       const totalDeleted = results.reduce((sum, r) => sum + r.deletedCount, 0);
       const totalTime = results.reduce((sum, r) => sum + r.executionTime, 0);
 
-      logger.info(
-        `Retention policy execution completed: ${totalDeleted} total records deleted in ${totalTime}ms`,
-      );
+      if (this.config.dryRun) {
+        const totalEligible = results.reduce(
+          (sum, r) => sum + (r.wouldDeleteCount ?? 0),
+          0,
+        );
+        logger.info(
+          `[DRY RUN] Retention policy preview completed: ${totalEligible} records would be deleted`,
+        );
+      } else {
+        logger.info(
+          `Retention policy execution completed: ${totalDeleted} total records deleted in ${totalTime}ms`,
+        );
+      }
 
       return results;
     } catch (error) {
