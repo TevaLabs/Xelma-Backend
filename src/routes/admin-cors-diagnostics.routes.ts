@@ -1,6 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { requireAdmin } from '../middleware/auth.middleware';
-import { getCorsOrigins, parseOriginList, CorsOriginConfig } from '../utils/cors';
+import {
+  getHttpCorsOrigins,
+  getSocketCorsOptions,
+  parseOriginList,
+  CorsOriginConfig,
+  SOCKET_CORS_METHODS,
+  SOCKET_CORS_CREDENTIALS,
+} from '../utils/cors';
 
 const router = Router();
 
@@ -13,11 +20,14 @@ const router = Router();
  *       Returns the effective CORS configuration that this process is
  *       enforcing right now, so operators can debug origin-mismatch
  *       errors against frontends without needing shell access.
- *       Admin only. Exposes only the resolved allowlist plus the
+ *       Admin only. Reports both the HTTP (`http`) and Socket.IO
+ *       (`socket`) snapshots — the latter also includes the
+ *       transport-specific `methods` and `credentials` Socket.IO is
+ *       configured with. Exposes only the resolved allowlist plus the
  *       config-shaping env vars (`NODE_ENV`, `CLIENT_URL`,
  *       `ALLOWED_ORIGINS`). No secrets are returned, and an optional
  *       `?origin=` query parameter reports whether that origin would
- *       be accepted.
+ *       be accepted by HTTP and/or Socket.IO.
  *     tags:
  *       - Admin
  *     security:
@@ -52,15 +62,36 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
     return { allowAll: false, origins: [] };
   };
 
-  let resolved: { allowAll: boolean; origins: string[]; error?: string };
+  let http: { allowAll: boolean; origins: string[]; error?: string };
   try {
-    resolved = normalize(getCorsOrigins());
+    http = normalize(getHttpCorsOrigins());
   } catch (e) {
-    resolved = { allowAll: false, origins: [], error: (e as Error).message };
+    http = { allowAll: false, origins: [], error: (e as Error).message };
   }
 
-  const http = resolved;
-  const socket = resolved;
+  let socket: {
+    allowAll: boolean;
+    origins: string[];
+    methods: string[];
+    credentials: boolean;
+    error?: string;
+  };
+  try {
+    const options = getSocketCorsOptions();
+    socket = {
+      ...normalize(options.origin),
+      methods: options.methods,
+      credentials: options.credentials,
+    };
+  } catch (e) {
+    socket = {
+      allowAll: false,
+      origins: [],
+      methods: [...SOCKET_CORS_METHODS],
+      credentials: SOCKET_CORS_CREDENTIALS,
+      error: (e as Error).message,
+    };
+  }
 
   const testOrigin =
     typeof req.query.origin === 'string' ? req.query.origin : null;
@@ -90,3 +121,4 @@ router.get('/', requireAdmin, (req: Request, res: Response) => {
 });
 
 export default router;
+

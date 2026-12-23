@@ -39,3 +39,31 @@ export function getCorsOrigins(): CorsOriginConfig {
 }
 
 export const getHttpCorsOrigins = getCorsOrigins;
+
+/** HTTP methods Socket.IO accepts cross-origin during the handshake. */
+export const SOCKET_CORS_METHODS: readonly string[] = ['GET', 'POST'];
+
+/** Socket.IO always allows credentials, so the origin must never be `*`. */
+export const SOCKET_CORS_CREDENTIALS = true;
+
+export interface SocketCorsOptions {
+  origin: CorsOriginConfig;
+  methods: string[];
+  credentials: boolean;
+}
+
+/**
+ * Socket.IO CORS options — the exact value handed to `new SocketIOServer(...)`.
+ *
+ * Socket.IO deliberately shares the HTTP origin allowlist (`getCorsOrigins`),
+ * so this only layers on the transport-specific `methods`/`credentials`.
+ * Keeping the object in a single place lets the admin CORS diagnostics endpoint
+ * (Issue #1040) report the real Socket.IO snapshot, not just the HTTP one.
+ */
+export function getSocketCorsOptions(): SocketCorsOptions {
+  return {
+    origin: getCorsOrigins(),
+    methods: [...SOCKET_CORS_METHODS],
+    credentials: SOCKET_CORS_CREDENTIALS,
+  };
+}
