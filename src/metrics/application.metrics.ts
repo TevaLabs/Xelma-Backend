@@ -497,3 +497,26 @@ export const roundTransitionFailuresTotal = new Counter({
    labelNames: ['from', 'to'] as const,
    registers: [metricsRegistry],
 });
+
+/**
+ * Retention job metrics (Issue #1213).
+ *
+ * Counts rows deleted and run failures per retention-managed table so
+ * deletion throughput, stalls, and silent failures are observable on
+ * `/metrics`. `table` is bounded to the fixed set of retention tables
+ * (`auth_challenges`, `chat_messages`, `audit_logs`, `idempotency_keys`,
+ * `multiplayer_sessions`) to keep cardinality strictly low.
+ */
+export const retentionRowsDeletedTotal = new Counter({
+   name: 'retention_rows_deleted_total',
+   help: 'Total number of rows deleted by the retention job, by table',
+   labelNames: ['table'] as const,
+   registers: [metricsRegistry],
+});
+
+export const retentionRunFailuresTotal = new Counter({
+   name: 'retention_run_failures_total',
+   help: 'Total number of failed retention job runs, by table',
+   labelNames: ['table'] as const,
+   registers: [metricsRegistry],
+});

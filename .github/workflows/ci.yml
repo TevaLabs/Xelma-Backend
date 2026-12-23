@@ -242,3 +242,39 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/xelma_ci
           RUN_DB_TESTS: "true"
+
+  test-redis-adapter:
+    name: test (redis adapter)
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ci-test-secret
+      REDIS_URL: redis://localhost:6379
+      REQUIRE_REDIS_ADAPTER_TEST: "true"
+
+    services:
+      redis:
+        image: public.ecr.aws/docker/library/redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Redis adapter integration tests
+        run: npm run test:redis-adapter

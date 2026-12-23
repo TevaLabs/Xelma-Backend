@@ -17,6 +17,7 @@ import { io as ioClient, Socket } from 'socket.io-client';
 import { initializeSocketAdapter, isUsingRedisAdapter } from '../utils/socket-adapter';
 
 const REDIS_URL = process.env.REDIS_URL;
+const REQUIRE_REDIS_ADAPTER_TEST = process.env.REQUIRE_REDIS_ADAPTER_TEST === 'true';
 const maybeDescribe = REDIS_URL ? describe : describe.skip;
 
 function waitForConnect(socket: Socket, timeoutMs = 3000): Promise<void> {
@@ -137,11 +138,24 @@ maybeDescribe('Redis Socket.IO adapter - cross-node fanout (Issue #418)', () => 
   });
 });
 
-// Guard so CI output makes it obvious *why* this suite was skipped.
+// Guard so CI output makes it obvious *why* this suite was skipped, and fail
+// loudly if REQUIRE_REDIS_ADAPTER_TEST=true (e.g. in the dedicated Redis CI job)
+// so a missing REDIS_URL can never produce a false green.
 if (!REDIS_URL) {
-  // eslint-disable-next-line no-console
-  console.warn(
-    '[redis-adapter.spec.ts] REDIS_URL not set - skipping Redis adapter integration test. ' +
-      'Run `docker compose --profile full up -d redis` and set REDIS_URL to enable it.'
-  );
+  if (REQUIRE_REDIS_ADAPTER_TEST) {
+    describe('Redis Socket.IO adapter - CI configuration guard', () => {
+      it('requires REDIS_URL to be set when REQUIRE_REDIS_ADAPTER_TEST=true', () => {
+        throw new Error(
+          '[redis-adapter.spec.ts] REDIS_URL is not set while REQUIRE_REDIS_ADAPTER_TEST=true. ' +
+            'Configure a Redis service and REDIS_URL so this suite cannot silently skip.'
+        );
+      });
+    });
+  } else {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[redis-adapter.spec.ts] REDIS_URL not set - skipping Redis adapter integration test. ' +
+        'Run `docker compose --profile full up -d redis` and set REDIS_URL to enable it.'
+    );
+  }
 }
