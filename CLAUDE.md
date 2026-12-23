@@ -64,11 +64,11 @@ npm run ci
 
 Tests live in `src/tests/*.spec.ts`. Tests are split into **unit** and **integration** projects in [jest.config.ts](jest.config.ts):
 - **Unit tests** (`npm run test:unit`) — fast, no external dependencies
-- **Integration tests** (`npm run test:integration`) — require PostgreSQL
+- **Integration tests** (`npm run test:integration`) — require PostgreSQL and, for the Redis suites, `REDIS_URL`
 
 The `integrationTestFiles` array in `jest.config.ts` defines which tests run as integration. Both projects run under `npm test`.
 
-Tests require a running PostgreSQL database. The test environment is configured in [.env.test](.env.test) and loaded by [jest.setup.js](jest.setup.js). The CI pipeline uses a PostgreSQL 16 service container.
+Tests require a running PostgreSQL database (and Redis for the Redis-backed integration suites). The test environment is configured in [.env.test](.env.test) and loaded by [jest.setup.js](jest.setup.js). The CI pipeline uses PostgreSQL 16 and Redis 7 service containers and applies `prisma migrate deploy` before the integration suites run.
 
 ## Key Environment Variables
 

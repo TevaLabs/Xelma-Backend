@@ -7,7 +7,7 @@
  * local Redis running) so the default unit test run is never blocked.
  *
  * To run locally:
- *   docker compose --profile full up -d redis
+ *   docker compose up -d redis
  *   REDIS_URL=redis://localhost:6379 npx jest --testPathPattern=redis-adapter
  */
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
@@ -142,6 +142,6 @@ if (!REDIS_URL) {
   // eslint-disable-next-line no-console
   console.warn(
     '[redis-adapter.spec.ts] REDIS_URL not set - skipping Redis adapter integration test. ' +
-      'Run `docker compose --profile full up -d redis` and set REDIS_URL to enable it.'
+      'Run `docker compose up -d redis` and set REDIS_URL to enable it.'
   );
 }
