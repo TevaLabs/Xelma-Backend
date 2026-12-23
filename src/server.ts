@@ -19,6 +19,7 @@ import app from './app';
 import logger from './utils/logger';
 import { initWebSocket, closeWebSocket } from './socket';
 import memoryHousekeepingService from './services/memory-housekeeping.service';
+import { shutdown } from './utils/shutdown';
 
 assertPreflightOrExit();
 logger.info(
@@ -51,17 +52,20 @@ httpServer.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
 });
 
-const shutdown = () => {
+const shutdownServer = () => {
   console.log('Shutting down gracefully...');
-  memoryHousekeepingService.stop();
-  closeWebSocket();
-  // Ensure we don't hang on HTTP keep-alive connections
-  httpServer.closeAllConnections();
-  httpServer.close(() => {
+  void shutdown(async (reportStep) => {
+    reportStep('memoryHousekeepingService.stop');
+    memoryHousekeepingService.stop();
+    reportStep('closeWebSocket');
+    closeWebSocket();
+    reportStep('httpServer.close');
+    // Ensure we don't hang on HTTP keep-alive connections
+    httpServer.closeAllConnections();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     console.log('Shutdown complete');
-    process.exit(0);
   });
 };
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.once('SIGINT', shutdownServer);
+process.once('SIGTERM', shutdownServer);

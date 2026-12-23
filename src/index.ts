@@ -21,6 +21,13 @@ import roundSchedulerService from './services/round-scheduler.service';
 import oracleService from './services/oracle.service';
 import { initializeSocket, closeWebSocket } from './socket';
 import { prisma } from './lib/prisma';
+import { shutdown, ShutdownStepReporter } from './utils/shutdown';
+
+export {
+  SHUTDOWN_TIMEOUT_MS,
+  getShutdownTimeoutMs,
+  shutdown,
+} from './utils/shutdown';
 
 const envFile = process.env.NODE_ENV === 'test' ? '.env.test' : '.env';
 dotenv.config({ path: path.resolve(process.cwd(), envFile), override: false });
@@ -116,7 +123,7 @@ export function createApp(): Express {
 
 interface ServerHandle {
   httpServer: HttpServer;
-  cleanup: () => Promise<void>;
+  cleanup: (reportStep?: ShutdownStepReporter) => Promise<void>;
 }
 
 export function isApiOnlyMode(): boolean {
@@ -145,17 +152,21 @@ export async function startServer(app: Express): Promise<ServerHandle> {
     }, 5000);
   }
 
-  const cleanup = async (): Promise<void> => {
+  const cleanup = async (reportStep?: ShutdownStepReporter): Promise<void> => {
+    reportStep?.('stop-intervals-and-websocket');
     if (priceInterval) clearInterval(priceInterval);
     closeWebSocket();
+    reportStep?.('stop-polling-and-schedulers');
     if (!apiOnly) {
       priceOracle.stopPolling();
       roundSchedulerService.stop();
       oracleService.stop();
     }
     schedulerService.stop();
+    reportStep?.('httpServer.close');
     httpServer.closeAllConnections();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    reportStep?.('prisma.$disconnect');
     await prisma.$disconnect();
   };
 
@@ -166,12 +177,20 @@ export async function startServer(app: Express): Promise<ServerHandle> {
 const app = createApp();
 
 if (require.main === module) {
-  startServer(app).catch((error) => {
-    logger.error('Failed to start server', {
-      error: error instanceof Error ? error.message : String(error),
+  startServer(app)
+    .then(({ cleanup }) => {
+      const handleSignal = (): void => {
+        void shutdown(cleanup);
+      };
+      process.once('SIGINT', handleSignal);
+      process.once('SIGTERM', handleSignal);
+    })
+    .catch((error) => {
+      logger.error('Failed to start server', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      process.exit(1);
     });
-    process.exit(1);
-  });
 }
 
 export default app;
