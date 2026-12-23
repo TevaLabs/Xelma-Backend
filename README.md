@@ -581,19 +581,22 @@ All authentication and authorization events are logged for security monitoring a
 
 #### Retention Policies
 
-The retention service automatically cleans up old data based on configurable time-to-live (TTL) policies:
+The retention service automatically cleans up old data based on configurable time-to-live (TTL) policies. All variables are optional; when unset the defaults below apply. The full matrix (including the `RETENTION_*_ENABLED` switches and shared batch size) is documented in [docs/runtime-modes.md](../docs/runtime-modes.md).
 
-| Entity          | Environment Variable                 | Default TTL | Purpose                                          |
-| --------------- | ------------------------------------ | ----------- | ------------------------------------------------ |
+| Entity | Environment Variable | Default TTL | Purpose |
+| ------- | ------------------------------------ | ----------- | ------------------------------------------------ |
 | Auth Challenges | `RETENTION_AUTH_CHALLENGES_TTL_DAYS` | 7 days      | Remove expired and old authentication challenges |
 | Chat Messages   | `RETENTION_CHAT_MESSAGES_TTL_DAYS`   | 90 days     | Archive old chat messages                        |
 | Audit Logs      | `RETENTION_AUDIT_LOGS_TTL_DAYS`      | 90 days     | Maintain security audit trail for compliance     |
+| Multiplayer Sessions | `RETENTION_MULTIPLAYER_SESSIONS_TTL_DAYS` | 30 days | Remove stale disconnected sessions (active sessions untouched) |
 
-**Configuration**:
+**Configuration:**
 
-- Enable/disable each policy via `RETENTION_*_ENABLED` (default: `true`)
-- Batch size for deletion operations: `RETENTION_BATCH_SIZE` (default: 1000)
-- Retention service can be run on-demand or via cron scheduler
+- Enable/disable each policy via `RETENTION_*_ENABLED` (default: `true`); set to `false` to disable a policy.
+- Shared batch size for all policies: `RETENTION_BATCH_SIZE` (default: `1000`).
+- Retention service can be run on-demand or via cron scheduler (daily 03:00, guarded by the `run-retention-policies` distributed lock).
+
+> ⚠️ **Data-loss warning:** retention deletes are **irreversible**. Lowering a TTL (or enabling a previously disabled policy) permanently removes rows that cannot be recovered from backup. Audit logs and chat history are the highest risk — choose TTLs deliberately and keep backups before shortening retention.
 
 **Implementation**: See [src/services/retention.service.ts](src/services/retention.service.ts)
 
@@ -1649,6 +1652,19 @@ Current test coverage includes:
 - Education tip service tests
 - Education tip route tests
 - Round service tests
+
+---
+
+## Operations & Alerting
+
+Operational configuration and incident response live in this section and in
+[`docs/runtime-modes.md`](../docs/runtime-modes.md).
+
+**Data retention:** see the [Data Retention & Audit Logging](#data-retention--audit-logging)
+section for the `RETENTION_*` variables (TTLs, enable switches, batch size) and the
+irreversible-delete warning. The nightly cleanup runs at 03:00 under the
+`run-retention-policies` distributed lock; shortening a TTL permanently deletes
+data and should be treated as a breaking operational change.
 
 ---
 
