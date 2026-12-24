@@ -249,6 +249,52 @@ export const outboxReclaimedTotal = new Counter({
    registers: [metricsRegistry],
 });
 
+/**
+ * Outbox backlog gauges (Issue #1139).
+ *
+ * `outbox_pending_count` and `outbox_processing_count` show how many rows are
+ * waiting or stuck in PROCESSING; `outbox_backlog_max_age_seconds` is the age
+ * of the oldest PENDING or PROCESSING row (0 when the backlog is empty).
+ * They are refreshed by the outbox poller after every run and scraped via
+ * `/metrics`.
+ *
+ * Alert-worthy:
+ * - `outbox_backlog_max_age_seconds` growing past the poll interval means the
+ *   outbox is not draining (worker crashed, DLQ/DB pressure, or a poison row).
+ * - `outbox_processing_count` sustained above 0 with rising max age means rows
+ *   are stuck in PROCESSING and lease reclaim is not keeping up.
+ */
+export const outboxPendingCount = new Gauge({
+   name: 'outbox_pending_count',
+   help: 'Number of outbox events waiting in PENDING status',
+   registers: [metricsRegistry],
+});
+
+export const outboxProcessingCount = new Gauge({
+   name: 'outbox_processing_count',
+   help: 'Number of outbox events currently claimed in PROCESSING status',
+   registers: [metricsRegistry],
+});
+
+export const outboxBacklogMaxAgeSeconds = new Gauge({
+   name: 'outbox_backlog_max_age_seconds',
+   help: 'Age in seconds of the oldest PENDING or PROCESSING outbox event; 0 when none',
+   registers: [metricsRegistry],
+});
+
+export interface OutboxBacklogMetricSnapshot {
+   pending: number;
+   processing: number;
+   maxAgeSeconds: number;
+}
+
+/** Push a freshly collected outbox backlog snapshot into the gauges. */
+export function recordOutboxBacklogMetrics(snapshot: OutboxBacklogMetricSnapshot): void {
+   outboxPendingCount.set(snapshot.pending);
+   outboxProcessingCount.set(snapshot.processing);
+   outboxBacklogMaxAgeSeconds.set(snapshot.maxAgeSeconds);
+}
+
 export const circuitBreakerStateChangesTotal = new Counter({
    name: 'circuit_breaker_state_changes_total',
    help: 'Total number of circuit breaker state transitions',

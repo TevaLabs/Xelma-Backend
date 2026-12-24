@@ -12,6 +12,8 @@ const {
   hasRefreshRoute,
   metricsRouteIsProtected,
   dockerfileCopiesVendor,
+  architectureDocIsComplete,
+  packageUsesVendoredBindings,
 } = require(SCRIPT) as {
   hasRefreshRoute: (authRoutesSource: string | null) => boolean;
   metricsRouteIsProtected: (
@@ -19,6 +21,10 @@ const {
     appFactorySource: string | null,
   ) => boolean;
   dockerfileCopiesVendor: (dockerfileSource: string | null) => boolean;
+  architectureDocIsComplete: (docSource: string | null) => boolean;
+  packageUsesVendoredBindings: (
+    dependencies?: Record<string, string> | null,
+  ) => boolean;
 };
 
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -106,9 +112,37 @@ describe("production-readiness scorecard heuristics (#632)", () => {
     });
   });
 
-  describe("Dockerfile vendor/xelma-bindings copy (#1116)", () => {
+  describe("Architecture doc headings (#1133)", () => {
+    it("recognises the real docs/architecture.md", () => {
+      expect(architectureDocIsComplete(read("docs/architecture.md"))).toBe(true);
+    });
+
+    it("fails when the file is missing", () => {
+      expect(architectureDocIsComplete(null)).toBe(false);
+    });
+
+    it("fails when the app factory or layers headings are missing", () => {
+      expect(architectureDocIsComplete("# Architecture\n\n### Layers\n")).toBe(false);
+      expect(architectureDocIsComplete("# Architecture\n\n### App factory\n")).toBe(false);
+      // Words in prose do not satisfy the heading requirement.
+      expect(
+        architectureDocIsComplete("# Architecture\n\nUses an app factory and layers.\n"),
+      ).toBe(false);
+    });
+  });
+
+  describe("Dockerfile vendor/xelma-bindings copy (#1116, #1134)", () => {
     it("recognises the real Dockerfile", () => {
       expect(dockerfileCopiesVendor(read("Dockerfile"))).toBe(true);
+    });
+
+    it("detects file:vendor dependencies in package.json", () => {
+      expect(packageUsesVendoredBindings()).toBe(true);
+      expect(
+        packageUsesVendoredBindings({ "@tevalabs/xelma-bindings": "file:vendor/xelma-bindings" }),
+      ).toBe(true);
+      expect(packageUsesVendoredBindings({ express: "^4.18.2" })).toBe(false);
+      expect(packageUsesVendoredBindings(null)).toBe(false);
     });
 
     it("fails when COPY vendor is missing or commented out", () => {

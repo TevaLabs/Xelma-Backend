@@ -226,6 +226,33 @@ function metricsRouteIsProtected(metricsRoutesSource, appFactorySource) {
 }
 
 /**
+ * True when the architecture doc exists and has the key headings required by
+ * CONTRIBUTING: an app-factory section and a layers section. Missing files and
+ * docs that only mention those words in prose (not as headings) fail.
+ */
+function architectureDocIsComplete(docSource) {
+  if (!docSource) return false;
+  const headings = docSource.match(/^#{1,6}\s+.+$/gm) ?? [];
+  const hasAppFactory = headings.some((heading) => /app[- ]?factory/i.test(heading));
+  const hasLayers = headings.some((heading) => /\blayers?\b/i.test(heading));
+  return hasAppFactory && hasLayers;
+}
+
+/**
+ * True when package.json depends on vendored bindings (a `file:vendor...`
+ * specifier), which means the Docker image must COPY `vendor/` to resolve
+ * them at build and runtime.
+ */
+function packageUsesVendoredBindings(dependencies = pkg?.dependencies) {
+  if (!dependencies || typeof dependencies !== "object") return false;
+  return Object.values(dependencies).some(
+    (spec) =>
+      typeof spec === "string" &&
+      /^file:(\.\/)?vendor(\/|$)/.test(spec.trim()),
+  );
+}
+
+/**
  * True when the Dockerfile copies `vendor` (which contains
  * `vendor/xelma-bindings` referenced by package.json's `file:vendor/xelma-bindings`
  * dependency) into both the dependency/build and production runner stages.
@@ -345,9 +372,9 @@ const newChecks = [
   {
     name: "Architecture documentation exists (docs/architecture.md)",
     required: true,
-    run: () => fileExists("docs/architecture.md"),
+    run: () => architectureDocIsComplete(readFileMaybe("docs/architecture.md")),
     detail:
-      "docs/architecture.md is missing. Operators and new contributors need a written map of the runtime (entrypoints, layers, background jobs) before running this in production.",
+      "docs/architecture.md is missing or does not contain the required App factory and Layers headings. Operators and new contributors need a written map of the runtime (entrypoints, layers, background jobs) before running this in production.",
   },
   {
     name: "Auth routes expose a JWT refresh endpoint",
@@ -370,9 +397,11 @@ const newChecks = [
   {
     name: "Dockerfile copies vendor/xelma-bindings into image",
     required: true,
-    run: () => dockerfileCopiesVendor(readFileMaybe("Dockerfile")),
+    run: () =>
+      !packageUsesVendoredBindings() ||
+      dockerfileCopiesVendor(readFileMaybe("Dockerfile")),
     detail:
-      "Dockerfile must COPY vendor/ (containing vendor/xelma-bindings) into dependency and production runner stages so `npm ci` resolves `file:vendor/xelma-bindings` and Soroban bindings can be imported at runtime.",
+      "package.json depends on vendored bindings (file:vendor/...), so Dockerfile must COPY vendor/ (containing vendor/xelma-bindings) into the dependency/build and production runner stages. Add `COPY vendor ./vendor` before `npm ci` in both stages so `npm ci` resolves `file:vendor/xelma-bindings` and Soroban bindings can be imported at runtime.",
   },
 ];
 
@@ -444,4 +473,6 @@ module.exports = {
   hasRefreshRoute,
   metricsRouteIsProtected,
   dockerfileCopiesVendor,
+  architectureDocIsComplete,
+  packageUsesVendoredBindings,
 };

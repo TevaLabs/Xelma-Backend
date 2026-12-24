@@ -13,7 +13,11 @@ import {
 import { prisma } from '../lib/prisma';
 import { RoundLifecycleOutcome } from '../types/round.types';
 import websocketService from './websocket.service';
-import outboxService, { OutboxDispatchHandlers, getOutboxPollIntervalSeconds } from './outbox.service';
+import outboxService, {
+   OutboxDispatchHandlers,
+   getOutboxPollIntervalSeconds,
+   collectOutboxBacklogMetrics,
+} from './outbox.service';
 import deadLetterQueueService, { getDlqResolvedRetentionDays } from './dead-letter-queue.service';
 import reconciliationService from './reconciliation.service';
 import payoutReconciliationService from './payout-reconciliation.service';
@@ -546,6 +550,16 @@ betAccepted: async (payload) => {
             return;
          }
          logger.error('Error in outbox poller:', error);
+      }
+
+      // Refresh outbox backlog gauges after each poll (Issue #1139) so
+      // /metrics exposes PENDING/PROCESSING counts and the oldest row age.
+      try {
+         await collectOutboxBacklogMetrics();
+      } catch (error) {
+         logger.warn('Failed to collect outbox backlog metrics', {
+            error: error instanceof Error ? error.message : String(error),
+         });
       }
    }
 

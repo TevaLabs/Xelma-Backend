@@ -39,7 +39,10 @@ import { OutboxEventStatus, OutboxEventType, DispatchChannel } from '@prisma/cli
 import { prisma } from '../lib/prisma';
 import logger from '../utils/logger';
 import deadLetterQueueService from './dead-letter-queue.service';
-import { outboxReclaimedTotal } from '../metrics/application.metrics';
+import {
+  outboxReclaimedTotal,
+  recordOutboxBacklogMetrics,
+} from '../metrics/application.metrics';
 
 // ─── tunables ────────────────────────────────────────────────────────────────
 
@@ -179,6 +182,72 @@ export interface ProcessOutboxResult {
   failed: number;
   escalated: number;
   reclaimed: number;
+}
+
+export interface OutboxBacklogSnapshot {
+  pending: number;
+  processing: number;
+  maxAgeSeconds: number;
+}
+
+/**
+ * Pure helper that turns a set of PENDING/PROCESSING outbox rows into the
+ * backlog snapshot exported as Prometheus gauges (Issue #1139).
+ *
+ * `maxAgeSeconds` is the age of the oldest row, clamped to >= 0; rows with a
+ * missing or invalid `createdAt` are counted but ignored for the age.
+ */
+export function computeOutboxBacklogSnapshot(
+  rows: Array<{ status?: string | null; createdAt?: Date | string | null }>,
+  nowMs: number = Date.now(),
+): OutboxBacklogSnapshot {
+  let pending = 0;
+  let processing = 0;
+  let oldestCreatedMs: number | null = null;
+
+  for (const row of rows) {
+    if (row.status === OutboxEventStatus.PENDING) {
+      pending += 1;
+    } else if (row.status === OutboxEventStatus.PROCESSING) {
+      processing += 1;
+    } else {
+      continue;
+    }
+
+    const createdMs =
+      row.createdAt instanceof Date
+        ? row.createdAt.getTime()
+        : row.createdAt
+          ? new Date(row.createdAt).getTime()
+          : NaN;
+    if (Number.isFinite(createdMs) && (oldestCreatedMs === null || createdMs < oldestCreatedMs)) {
+      oldestCreatedMs = createdMs;
+    }
+  }
+
+  const maxAgeSeconds =
+    oldestCreatedMs === null ? 0 : Math.max(0, Math.floor((nowMs - oldestCreatedMs) / 1000));
+
+  return { pending, processing, maxAgeSeconds };
+}
+
+/**
+ * Query the current PENDING/PROCESSING backlog, update the Prometheus gauges
+ * and return the snapshot. Called by the scheduler after each outbox poll so
+ * `/metrics` reflects stalls without operators running SQL.
+ */
+export async function collectOutboxBacklogMetrics(
+  nowMs: number = Date.now(),
+): Promise<OutboxBacklogSnapshot> {
+  const rows = await prisma.outboxEvent.findMany({
+    where: {
+      status: { in: [OutboxEventStatus.PENDING, OutboxEventStatus.PROCESSING] },
+    },
+    select: { status: true, createdAt: true },
+  });
+  const snapshot = computeOutboxBacklogSnapshot(rows, nowMs);
+  recordOutboxBacklogMetrics(snapshot);
+  return snapshot;
 }
 
 class OutboxService {

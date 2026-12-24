@@ -191,6 +191,15 @@ async function checkSchemaReadinessStatus(): Promise<{
  * Shared deep readiness handler used by both GET / (legacy /health mount) and
  * GET /ready (/health/ready). Evaluates database, Redis, Soroban, Oracle, and
  * schema compatibility.
+ *
+ * Redis semantics (Issue #1142):
+ * - REDIS_URL unset (or cache disabled): redis.status is `bypassed`, so Redis
+ *   does not affect overall status.
+ * - REDIS_URL set and ping fails: redis.status is `degraded` or `unavailable`,
+ *   which marks overallStatus `degraded` (HTTP 503 only when
+ *   HEALTH_DEGRADED_STATUS=503 / HEALTH_FAIL_ON_DEGRADED=true).
+ * - Set HEALTH_REDIS_FAILURE_STATUS=unhealthy to make a Redis failure yield
+ *   overallStatus `unhealthy` (HTTP 503) instead.
  */
 async function handleReadinessCheck(res: Response, enforceReadiness: boolean): Promise<void> {
   setNoStore(res);
@@ -212,12 +221,27 @@ async function handleReadinessCheck(res: Response, enforceReadiness: boolean): P
   const services = { database, redis, soroban, oracle, schema };
   const schemaNotReady = schema.status !== 'healthy' && schema.status !== 'bypassed';
 
+  // Issue #1142: when Redis is configured, any failure status from the probe
+  // (degraded/unavailable/unhealthy) must lower the overall status. When
+  // REDIS_URL is absent or the cache is disabled, checkRedisHealth returns
+  // `bypassed`, which leaves the service healthy. Set
+  // HEALTH_REDIS_FAILURE_STATUS=unhealthy to report a Redis outage as
+  // `unhealthy` (HTTP 503) instead of `degraded`.
+  const redisFailed =
+    redis.status !== 'healthy' && redis.status !== 'bypassed';
+  const redisFailureIsUnhealthy =
+    process.env.HEALTH_REDIS_FAILURE_STATUS === 'unhealthy';
+
   let overallStatus: 'healthy' | 'degraded' | 'unhealthy';
-  if (database.status === 'unhealthy' || (enforceReadiness && schemaNotReady)) {
+  if (
+    database.status === 'unhealthy' ||
+    (enforceReadiness && schemaNotReady) ||
+    (redisFailed && redisFailureIsUnhealthy)
+  ) {
     overallStatus = 'unhealthy';
   } else if (
     schemaNotReady ||
-    redis.status === 'degraded' ||
+    redisFailed ||
     soroban.status === 'degraded' ||
     oracle.status === 'degraded' ||
     oracle.status === 'stale'
@@ -381,6 +405,10 @@ router.get('/health', asyncHandler(async (_req: Request, res: Response) => {
  *       and HTTP 503 when `status` is `unhealthy` (or `degraded` if
  *       `HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).
  *       The `status` field is `healthy`, `degraded`, or `unhealthy`.
+ *       When `REDIS_URL` is configured and the Redis ping fails (`degraded` or
+ *       `unavailable`), the overall status is `degraded` (or `unhealthy` when
+ *       `HEALTH_REDIS_FAILURE_STATUS=unhealthy`). Without `REDIS_URL`, Redis is
+ *       `bypassed` and does not lower the overall status.
  *     tags:
  *       - health
  *     responses:

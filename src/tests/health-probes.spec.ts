@@ -138,6 +138,46 @@ describe('Health probes: liveness vs readiness (#1059)', () => {
     }
   });
 
+  it('GET /health/ready and GET /health mark a configured Redis ping failure as degraded (#1142)', async () => {
+    mockCheckRedisHealth.mockResolvedValue({ status: 'unavailable', durationMs: 2 });
+    const app = createHealthTestApp();
+
+    const readyRes = await request(app).get('/health/ready');
+    expect(readyRes.status).toBe(200);
+    expect(readyRes.body.data.status).toBe('degraded');
+    expect(readyRes.body.data.services.redis.status).toBe('unavailable');
+
+    const fullRes = await request(app).get('/health');
+    expect(fullRes.status).toBe(200);
+    expect(fullRes.body.data.status).toBe('degraded');
+  });
+
+  it('GET /health/ready can mark Redis failures unhealthy via HEALTH_REDIS_FAILURE_STATUS (#1142)', async () => {
+    mockCheckRedisHealth.mockResolvedValue({ status: 'degraded', durationMs: 2 });
+    const app = createHealthTestApp();
+    const prev = process.env.HEALTH_REDIS_FAILURE_STATUS;
+    try {
+      process.env.HEALTH_REDIS_FAILURE_STATUS = 'unhealthy';
+      const res = await request(app).get('/health/ready');
+      expect(res.status).toBe(503);
+      expect(res.body.data.status).toBe('unhealthy');
+    } finally {
+      if (prev === undefined) delete process.env.HEALTH_REDIS_FAILURE_STATUS;
+      else process.env.HEALTH_REDIS_FAILURE_STATUS = prev;
+    }
+  });
+
+  it('GET /health/ready stays healthy when Redis is bypassed without REDIS_URL (#1142)', async () => {
+    mockCheckRedisHealth.mockResolvedValue({ status: 'bypassed', durationMs: 0 });
+    const app = createHealthTestApp();
+
+    const res = await request(app).get('/health/ready');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('healthy');
+    expect(res.body.data.services.redis.status).toBe('bypassed');
+  });
+
   it('GET /health/ready returns 503 when schema migrations are pending', async () => {
     mockCheckSchemaReadiness.mockResolvedValue({
       database: 'healthy',

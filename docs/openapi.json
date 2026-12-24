@@ -2468,7 +2468,7 @@
     "/health": {
       "get": {
         "summary": "Service health check with dependency checks",
-        "description": "Checks DB, Redis, Soroban, and Oracle health with timeout bounds.\nReturns HTTP 200 when `status` is `healthy` (or `degraded` by default),\nand HTTP 503 when `status` is `unhealthy` (or `degraded` if\n`HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).\nThe `status` field is `healthy`, `degraded`, or `unhealthy`.\n",
+        "description": "Checks DB, Redis, Soroban, and Oracle health with timeout bounds.\nReturns HTTP 200 when `status` is `healthy` (or `degraded` by default),\nand HTTP 503 when `status` is `unhealthy` (or `degraded` if\n`HEALTH_DEGRADED_STATUS=503` / `HEALTH_FAIL_ON_DEGRADED=true`).\nThe `status` field is `healthy`, `degraded`, or `unhealthy`.\nWhen `REDIS_URL` is configured and the Redis ping fails (`degraded` or\n`unavailable`), the overall status is `degraded` (or `unhealthy` when\n`HEALTH_REDIS_FAILURE_STATUS=unhealthy`). Without `REDIS_URL`, Redis is\n`bypassed` and does not lower the overall status.\n",
         "tags": [
           "health"
         ],
