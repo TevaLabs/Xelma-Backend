@@ -73,6 +73,8 @@ services:
       PORT: 3001
       API_MODE: hackathon
       DATA_MODE: mock
+      # Set DATA_STORE=postgres, DATABASE_URL, and RUN_MIGRATIONS=true to apply
+      # Prisma migrations (which include hackathon_* tables; Drizzle was removed).
       RUN_MIGRATIONS: "false"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/live || exit 1"]

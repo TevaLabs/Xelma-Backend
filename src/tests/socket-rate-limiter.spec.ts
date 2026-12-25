@@ -1,5 +1,16 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { SocketRateLimiter, type SocketRateLimiterRedisClient } from '../socket';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import {
+  SocketRateLimiter,
+  CONNECTION_RATE_LIMITED,
+  connectRateLimiter,
+  getSocketClientIp,
+  initializeSocket,
+  closeWebSocket,
+  type SocketRateLimiterRedisClient,
+} from '../socket';
+import { createServer, type Server as HTTPServer } from 'http';
+import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
+import { websocketConnectionRateLimitedTotal } from '../metrics/application.metrics';
 
 /**
  * In-memory sorted-set mock implementing the Redis subset used by
@@ -120,6 +131,91 @@ describe('SocketRateLimiter — Redis-backed multi-instance quota (#1125)', () =
     expect(await limiter.isAllowedAsync('err-user')).toBe(true);
     expect(await limiter.isAllowedAsync('err-user')).toBe(true);
     expect(await limiter.isAllowedAsync('err-user')).toBe(false);
+  });
+});
+
+describe('Socket.IO per-IP connection rate limiting (#1144)', () => {
+  let httpServer: HTTPServer | null = null;
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    connectRateLimiter.reset();
+    websocketConnectionRateLimitedTotal.reset();
+  });
+
+  afterEach(async () => {
+    connectRateLimiter.reset();
+    closeWebSocket();
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer!.close(() => resolve()));
+      httpServer = null;
+    }
+  });
+
+  it('extracts handshake address and falls back to unknown when missing', () => {
+    expect(getSocketClientIp({ handshake: { address: ' 127.0.0.1 ' } })).toBe('127.0.0.1');
+    expect(getSocketClientIp({ handshake: { address: '' } })).toBe('unknown');
+    expect(getSocketClientIp({})).toBe('unknown');
+  });
+
+  it('rejects the N+1th connection attempt from the same IP and allows reconnect after window expires', async () => {
+    let fakeNow = 2_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    const limiter = new SocketRateLimiter(2, 10_000, {
+      getRedisClient: async () => null,
+    });
+
+    expect(await limiter.isAllowedAsync('10.0.0.1')).toBe(true);
+    expect(await limiter.isAllowedAsync('10.0.0.1')).toBe(true);
+    // N+1th attempt from same IP is blocked
+    expect(await limiter.isAllowedAsync('10.0.0.1')).toBe(false);
+    // Different IP is unaffected
+    expect(await limiter.isAllowedAsync('10.0.0.2')).toBe(true);
+
+    // Legitimate reconnect after sliding window expires succeeds
+    fakeNow += 10_001;
+    expect(await limiter.isAllowedAsync('10.0.0.1')).toBe(true);
+  });
+
+  it('rejects over-limit Socket.IO handshakes with CONNECTION_RATE_LIMITED and increments metric counter', async () => {
+    httpServer = createServer();
+    await initializeSocket(httpServer);
+    await new Promise<void>((resolve) => httpServer!.listen(0, '127.0.0.1', resolve));
+    const port = (httpServer.address() as { port: number }).port;
+    const url = `http://127.0.0.1:${port}`;
+
+    // Deny all attempts after the first one
+    let calls = 0;
+    jest.spyOn(connectRateLimiter, 'isAllowedAsync').mockImplementation(async () => {
+      calls += 1;
+      return calls === 1;
+    });
+
+    const firstClient: ClientSocket = ioClient(url, {
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    await new Promise<void>((resolve, reject) => {
+      firstClient.on('connect', () => resolve());
+      firstClient.on('connect_error', reject);
+    });
+    firstClient.disconnect();
+
+    const blockedClient: ClientSocket = ioClient(url, {
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    const connectError = await new Promise<Error>((resolve) => {
+      blockedClient.on('connect_error', (err) => resolve(err));
+    });
+    blockedClient.disconnect();
+
+    expect(connectError.message).toBe(CONNECTION_RATE_LIMITED);
+
+    const metric = await websocketConnectionRateLimitedTotal.get();
+    expect(metric.values[0]?.value).toBe(1);
+    expect(metric.values[0]?.labels).toEqual({ reason: 'connect_rate_limit' });
   });
 });
 

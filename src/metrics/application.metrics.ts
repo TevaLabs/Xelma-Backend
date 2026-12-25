@@ -58,6 +58,13 @@ export const websocketConnectionEventsTotal = new Counter({
    registers: [metricsRegistry],
 });
 
+export const websocketConnectionRateLimitedTotal = new Counter({
+   name: 'websocket_connection_rate_limited_total',
+   help: 'Total Socket.IO connection attempts rejected by per-IP rate limiting',
+   labelNames: ['reason'] as const,
+   registers: [metricsRegistry],
+});
+
 export const roundsStartedTotal = new Counter({
    name: 'rounds_started_total',
    help: 'Total number of rounds started',
