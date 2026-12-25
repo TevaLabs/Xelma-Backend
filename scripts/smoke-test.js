@@ -10,9 +10,16 @@
  *
  * Endpoints verified (all public / no auth required):
  *   GET /health (or HEALTHCHECK_PATH) → { status: "healthy" | "degraded" } or enveloped { data: { status } }
- *   GET /api/rounds/active       → 200 or 404 (both valid — no active round is OK)
+ *   GET /api/rounds              → 200 with { data: { rounds: [...] } } (empty list is OK)
  *   GET /api/price               → { asset, price_usd }
  *   GET /api/leaderboard         → array or { data: array }
+ *   GET /api/v1/rounds           → versioned alias of /api/rounds (when SMOKE_VERSIONED)
+ *   GET /api/v1/leaderboard      → versioned alias of /api/leaderboard (when SMOKE_VERSIONED)
+ *
+ * Versioned alias checks (SMOKE_VERSIONED):
+ *   The full backend mirrors every /api/* route under /api/v1/*. These checks
+ *   catch a broken or missing v1 mount; they are on by default in the full
+ *   profile and off in the hackathon profile (which does not mount the alias).
  *
  * Optional Socket.IO connect test:
  *   Attempts a transient WS connection and expects the "connect" event.
@@ -32,6 +39,9 @@
  *   SMOKE_RETRIES       Retry count for transient failures (default: 3)
  *   SMOKE_RETRY_DELAY   Delay between retries in ms (default: 3000)
  *   SMOKE_SOCKET        Set to "false" to skip the WebSocket check (default: false in hackathon profile)
+ *   SMOKE_VERSIONED     Set to "false" to skip the /api/v1 checks, or "true" to require them
+ *                       (default: true in full profile, false in hackathon profile)
+ *   SMOKE_V1_PREFIX     Versioned API prefix to probe (default: /api/v1)
  *   HEALTHCHECK_PATH    Health path (default: /health in full profile, /api/health in hackathon profile)
  */
 
@@ -62,6 +72,27 @@ const HEALTHCHECK_PATH = rawHealthPath.startsWith('/') ? rawHealthPath : `/${raw
 const SKIP_SOCKET = process.env.SMOKE_SOCKET !== undefined
   ? process.env.SMOKE_SOCKET === 'false'
   : SMOKE_PROFILE === 'hackathon';
+
+function parseBooleanEnv(name, defaultValue) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return defaultValue;
+  const normalized = raw.toLowerCase();
+  if (normalized !== 'true' && normalized !== 'false') {
+    console.error('');
+    console.error(`  ERROR: Invalid ${name} "${raw}". Expected "true" or "false".`);
+    console.error('');
+    process.exit(1);
+  }
+  return normalized === 'true';
+}
+
+// The versioned alias (/api/v1/*) is mounted only by the full backend.
+const SMOKE_VERSIONED = parseBooleanEnv('SMOKE_VERSIONED', SMOKE_PROFILE === 'full');
+const rawV1Prefix = (process.env.SMOKE_V1_PREFIX || '/api/v1').trim();
+const trimmedV1Prefix = rawV1Prefix.replace(/\/+$/, '');
+const V1_PREFIX = trimmedV1Prefix
+  ? trimmedV1Prefix.replace(/^(?!\/)/, '/')
+  : '/api/v1';
 
 if (!BASE_URL) {
   console.error('');
@@ -179,26 +210,28 @@ async function checkHealth() {
   };
 }
 
-async function checkActiveRound() {
-  const { status, body } = await get('/api/rounds');
+async function checkActiveRound(path = '/api/rounds') {
+  const { status, body } = await get(path);
 
-  // 200 = active rounds list; empty list is also valid between rounds
-  const acceptable = status === 200;
+  // 200 with a rounds array; an empty list is valid between rounds.
+  const rounds = status === 200 ? body?.data?.rounds ?? null : null;
+  const acceptable = Array.isArray(rounds);
 
   let detail;
-  if (status === 200) {
-    const rounds = body?.data?.rounds ?? [];
+  if (acceptable) {
     if (rounds.length > 0) {
       detail = `Active round found (id=${rounds[0]?.id ?? '?'}, mode=${rounds[0]?.mode ?? '?'})`;
     } else {
       detail = 'No active round — OK between rounds';
     }
+  } else if (status === 200) {
+    detail = 'Response missing `data.rounds` array';
   } else {
     detail = `Unexpected HTTP ${status}`;
   }
 
   return {
-    name:     'GET /api/rounds',
+    name:     `GET ${path}`,
     required: true,
     passed:   acceptable,
     warn:     false,
@@ -250,8 +283,8 @@ async function checkPrices() {
   };
 }
 
-async function checkLeaderboard() {
-  const { status, body } = await get('/api/leaderboard');
+async function checkLeaderboard(path = '/api/leaderboard') {
+  const { status, body } = await get(path);
 
   const ok = status === 200;
   // Accept a plain array, { data: [...] }, or sendSuccess({ leaderboard: [...] })
@@ -267,7 +300,7 @@ async function checkLeaderboard() {
   const hasEntries = entries !== null;
 
   return {
-    name:     'GET /api/leaderboard',
+    name:     `GET ${path}`,
     required: true,
     passed:   ok && hasEntries,
     warn:     false,
@@ -353,13 +386,22 @@ async function runChecks() {
   console.log(dim(`  Target:  ${BASE_URL}`));
   console.log(dim(`  Profile: ${SMOKE_PROFILE}  |  Health: ${HEALTHCHECK_PATH}`));
   console.log(dim(`  Timeout: ${TIMEOUT_MS}ms  |  Retries: ${RETRIES}  |  Retry delay: ${RETRY_DELAY}ms`));
+  console.log(dim(`  Versioned checks: ${SMOKE_VERSIONED ? `on (${V1_PREFIX})` : 'off'}`));
   console.log('');
+
+  const versionedChecks = SMOKE_VERSIONED
+    ? [
+        { fn: () => checkActiveRound(`${V1_PREFIX}/rounds`), label: `${V1_PREFIX}/rounds` },
+        { fn: () => checkLeaderboard(`${V1_PREFIX}/leaderboard`), label: `${V1_PREFIX}/leaderboard` },
+      ]
+    : [];
 
   const checkFns = SMOKE_PROFILE === 'hackathon'
     ? [
         { fn: checkHealth,      label: HEALTHCHECK_PATH },
         { fn: checkPrices,      label: '/api/prices' },
         { fn: checkLeaderboard, label: '/api/leaderboard' },
+        ...versionedChecks,
         ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
       ]
     : [
@@ -367,6 +409,7 @@ async function runChecks() {
         { fn: checkActiveRound,  label: '/api/rounds' },
         { fn: checkPrice,        label: '/api/price' },
         { fn: checkLeaderboard,  label: '/api/leaderboard' },
+        ...versionedChecks,
         ...(SKIP_SOCKET ? [] : [{ fn: checkSocket, label: 'WebSocket' }]),
       ];
 
