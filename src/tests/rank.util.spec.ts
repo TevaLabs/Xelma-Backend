@@ -1,5 +1,5 @@
 /**
- * Unit tests for the shared XP / rank helpers (Issue #514).
+ * Unit tests for the shared XP / rank helpers.
  *
  * The helpers were extracted from src/routes/user.ts and
  * src/routes/user.routes.ts to give the rank logic a single source of truth.
@@ -14,7 +14,7 @@ import {
   XP_PER_STREAK,
   RANK_THRESHOLDS,
   ROOKIE_RANK_TITLE,
-} from "../utils/user-rank.util";
+} from "../utils/rank.util";
 
 describe("computeXp", () => {
   it("returns 0 when there are no wins and no streak", () => {
@@ -90,6 +90,23 @@ describe("computeRankTitle", () => {
     const sorted = [...mins].sort((a, b) => b - a);
     expect(mins).toEqual(sorted);
   });
+
+  it("pins the exact Rookie to Diamond threshold table", () => {
+    expect(RANK_THRESHOLDS).toEqual([
+      { minXp: 10_000, title: "Diamond" },
+      { minXp: 5_000, title: "Platinum" },
+      { minXp: 3_000, title: "Gold" },
+      { minXp: 1_500, title: "Silver" },
+      { minXp: 500, title: "Bronze" },
+    ]);
+    expect(ROOKIE_RANK_TITLE).toBe("Rookie");
+  });
+
+  it("stays safe on non-finite XP", () => {
+    expect(computeRankTitle(Number.NaN)).toBe(ROOKIE_RANK_TITLE);
+    expect(computeRankTitle(Number.POSITIVE_INFINITY)).toBe("Diamond");
+    expect(computeRankTitle(Number.NEGATIVE_INFINITY)).toBe(ROOKIE_RANK_TITLE);
+  });
 });
 
 describe("combined XP -> rank flow", () => {
@@ -100,12 +117,12 @@ describe("combined XP -> rank flow", () => {
     expect(computeRankTitle(computeXp(20, 10))).toBe("Silver");
   });
 
-  it("is imported from user-rank.util with no duplicate definitions in user routers (#1119)", () => {
+  it("is imported from rank.util with no duplicate definitions in user routers (#1119)", () => {
     const fs = require("fs");
     const path = require("path");
     for (const rel of ["../routes/user.ts", "../routes/user.routes.ts"]) {
       const source = fs.readFileSync(path.resolve(__dirname, rel), "utf8") as string;
-      expect(source).toMatch(/import\s*\{[^}]*computeXp[^}]*computeRankTitle[^}]*\}\s*from\s*['"]\.\.\/utils\/user-rank\.util['"]/);
+      expect(source).toMatch(/import\s*\{[^}]*computeXp[^}]*computeRankTitle[^}]*\}\s*from\s*['"]\.\.\/utils\/rank\.util['"]/);
       expect(source).not.toMatch(/\bfunction\s+computeXp\b/);
       expect(source).not.toMatch(/\bfunction\s+computeRankTitle\b/);
     }
