@@ -197,11 +197,10 @@ and returns mock data immediately.
 | `false` (default) | Fallback chain: **Soroban → Database → Mock**. Tries on-chain first, falls back to DB, then mock data as last resort. |
 | `true` | Skips Soroban and database entirely. Returns mock rounds from `getMockRounds()` immediately. |
 
-**Affected endpoints:** `GET /api/rounds/active` (production), `GET /api/rounds` (hackathon)
+**Affected endpoints:** `GET /api/rounds` (both modes; also mirrored at `GET /api/v1/rounds` in `full` mode)
 
-**Implementation:** `src/services/round.service.ts` (`getRoundsForApi`); checked in both
-`src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
-routers is mounted is decided by the app mode — see
+**Implementation:** `src/services/round.service.ts` (`getRoundsForApi`); served by
+`src/routes/rounds.routes.ts`, which both app modes mount — see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ### API_ONLY
