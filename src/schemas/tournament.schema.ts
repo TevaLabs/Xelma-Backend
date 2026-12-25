@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPositiveDecimal } from "./money.schema";
 import { offsetPaginationSchema } from "./pagination.schema";
 
 export const joinTournamentParamsSchema = z.object({
@@ -34,14 +35,16 @@ export type TournamentListQuery = z.infer<typeof tournamentListQuerySchema>;
 
 /**
  * Monetary fields accepted on tournament write payloads.
- * Non-negative decimal string with at most 8 fractional digits (Decimal(20, 8)).
+ * Positive decimal string with at most 8 fractional digits (Decimal(20, 8)).
+ * Zero is rejected here, at the schema layer, same as stake amounts.
  */
 export const tournamentMoneySchema = z
   .string({ message: "must be a decimal string" })
   .regex(
     /^\d+(\.\d{1,8})?$/,
-    "must be a non-negative decimal string with up to 8 decimal places",
-  );
+    "must be a positive decimal string with up to 8 decimal places",
+  )
+  .refine(isPositiveDecimal, { message: "must be greater than zero" });
 
 export const createTournamentSchema = z.object({
   name: z.string().min(1, "name is required"),
