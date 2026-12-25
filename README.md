@@ -490,6 +490,7 @@ rejects the request: the user is queued on a persistent waitlist
 - `GET /metrics` - Prometheus metrics for HTTP, schedulers, oracle, predictions, WebSocket, rate limits, and DB pool settings
 - `GET /api/price` - **Production only.** Current XLM/USD oracle price as a decimal string (`price_usd`) with staleness / provider info. **Not** an alias of `/api/prices`.
 - `GET /api/prices` - Multi-asset BTC / ETH / XLM ticker (CoinGecko, 30 s cache). Both apps return the same `{ success, data }` envelope (and `503 { success: false, error }` when no price data is available). **Not** an alias of `/api/price`.
+- `GET /api/v1/prices` - Versioned mirror of `GET /api/prices` on the production app, same envelope without the deprecation headers.
 - `GET /api-docs` - Swagger UI documentation
 - `GET /api-docs.json` - OpenAPI specification
 
@@ -500,7 +501,7 @@ rejects the request: the user is queued on a persistent waitlist
 > | `GET /api/price`  | Production (`npm run dev` / `src/index.ts`)                           | `{ asset: "XLM", price_usd, stale, provider, lastUpdatedAt, source, timestamp }` | You need the XLM oracle feed        |
 > | `GET /api/prices` | Production **and** hackathon (`npm run dev:hackathon` / `src/app.ts`) | `{ BTC, ETH, XLM, stale, lastUpdatedAt }` (hackathon: under `{ success, data }`) | You need a multi-asset price widget |
 >
-> Keeping both is intentional: they are different contracts, not duplicates. Do not call `/api/price` against the hackathon app (it is not mounted there). Unversioned production `/api/*` routes also send `Deprecation` / `Sunset` headers toward a future `/api/v1` successor; that does **not** mean `/api/price` is deprecated in favor of `/api/prices`.
+> Keeping both is intentional: they are different contracts, not duplicates. Do not call `/api/price` against the hackathon app (it is not mounted there). Unversioned production `/api/*` routes also send `Deprecation` / `Sunset` headers toward the `/api/v1` successor; that does **not** mean `/api/price` is deprecated in favor of `/api/prices`.
 
 ---
 

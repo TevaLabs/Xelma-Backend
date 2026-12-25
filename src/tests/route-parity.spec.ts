@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 jest.mock("@prisma/client", () => ({
   UserRole: { USER: "USER", ADMIN: "ADMIN", ORACLE: "ORACLE" },
+  GameMode: { UP_DOWN: "UP_DOWN", LEGENDS: "LEGENDS" },
   Prisma: {},
   PrismaClient: jest.fn().mockImplementation(() => ({
     $connect: jest.fn(),
@@ -125,6 +126,7 @@ import {
   getVersionedAliasDrift,
   PARITY_ALLOWLIST,
   routeKey,
+  VERSIONED_ALIAS_ALLOWLIST,
 } from "../security/route-parity.registry";
 
 const mainRoutes = extractRoutes(createMainApp());
@@ -143,6 +145,14 @@ describe("route parity", () => {
       legacyOnly: [],
       versionedOnly: [],
     });
+  });
+
+  it("mounts GET /prices on the versioned alias with no allowlist exception", () => {
+    const keys = mainRoutes.map(routeKey);
+
+    expect(keys).toContain("GET /api/prices");
+    expect(keys).toContain("GET /api/v1/prices");
+    expect(VERSIONED_ALIAS_ALLOWLIST).not.toContain("GET /prices");
   });
 
   it("has no route present in only one app outside the allowlist", () => {
