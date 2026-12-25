@@ -10,6 +10,9 @@ if [ "$DATA_MODE" = "live" ] || [ "$SOROBAN_ENABLED" = "true" ] || [ "$BET_STUB_
 fi
 
 # Mock and hackathon containers can start without PostgreSQL.
+# Note: Drizzle was removed in favor of Prisma (commit 76eb95e); hackathon_*
+# tables live in prisma/migrations and are applied by `prisma migrate deploy`
+# when RUN_MIGRATIONS=true (e.g. hackathon DB profile with DATABASE_URL set).
 if [ "${RUN_MIGRATIONS:-}" = "true" ] || {
   [ "${RUN_MIGRATIONS:-}" != "false" ] &&
   [ "${API_MODE:-}" != "hackathon" ] &&

@@ -49,17 +49,24 @@ Every surface that exists in only one app is a flag on `AppFeatures` in
 | `rootBanner` | `GET /` welcome banner | on | off |
 | `apiDocs` | Swagger UI and `/api-docs.json` | on | on |
 
-Two further differences are driven by the mode rather than a flag, because the
+The remaining differences are driven by the mode rather than a flag, because the
 two apps deliberately serve different implementations:
 
 | Surface | `full` | `hackathon` |
 | --- | --- | --- |
-| Rounds router | `src/routes/rounds.routes.ts` (production) | `src/routes/rounds.ts` (mock) |
+| Rounds router | `src/routes/rounds.routes.ts` | `src/routes/rounds.routes.ts` (same router in both modes) |
 | Leaderboard router | `src/routes/leaderboard.routes.ts` | `src/routes/leaderboard.ts` |
 | Prices router | `src/routes/prices.ts` (owns `getPricesHandler`) | `src/routes/index.ts` (same handler, hackathon OpenAPI docs) |
 | Health mount | `GET /health` | `GET /api`, `GET /api/health` |
 | OpenAPI spec | `src/docs/openapi.ts` | `src/docs/hackathon-openapi.ts` |
 | Error handler | `middleware/errorHandler.middleware.ts` | `middleware/errorHandler.ts` |
+
+Rounds are shared: both modes mount `src/routes/rounds.routes.ts` (#389
+consolidated the old mock/production round routers into it), and
+[`src/security/route-parity.registry.ts`](src/security/route-parity.registry.ts)
+has no round allowlist entries for that reason. The mode-specific routers that
+remain are the **leaderboard** router, the **prices** router (same handler,
+different OpenAPI docs per mode), and the **health** mount point.
 
 Security headers are *not* mode-dependent: both apps register the shared
 `middleware/securityHeaders.middleware.ts` (helmet plus an explicit CSP,
@@ -101,6 +108,29 @@ npm run lint           # type-check (tsc --noEmit)
 npm test               # run the test suite
 npm run build          # compile to dist/
 ```
+
+## Keeping the Postman collection in sync with OpenAPI
+
+`docs/postman-collection.json` is a generated artifact derived from
+`docs/openapi.json` through `openapi-to-postmanv2`. Do not edit it by hand.
+Whenever you add, remove, rename, or re-document a route, refresh both files
+from the route JSDoc and commit the result:
+
+```bash
+npm run build          # the OpenAPI generator lives in dist/
+npm run docs:openapi   # refresh docs/openapi.json from route JSDoc
+npm run docs:postman   # regenerate docs/postman-collection.json
+npm run check:postman  # verify the committed collection matches the spec
+```
+
+`npm run docs:generate` runs `docs:openapi` and `docs:postman` in one step.
+No server or database is required for any of these commands.
+
+CI enforces this in the `contract-drift` job: `npm run check:postman` fails the
+pull request when a folder, request, HTTP method, or URL in the regenerated
+collection no longer matches the committed `docs/postman-collection.json`.
+`npm run docs:verify` runs the same Postman check locally alongside the OpenAPI
+and socket-catalog drift checks.
 
 ## Database migrations
 

@@ -1,7 +1,7 @@
 import './utils/check-node-version';
 import dotenv from 'dotenv';
 import path from 'path';
-import { createServer, Server as HttpServer } from 'http';
+import { createServer } from 'http';
 import { Express } from 'express';
 
 import { assertPreflightOrExit } from './config/preflight';
@@ -19,8 +19,12 @@ import websocketService from './services/websocket.service';
 import schedulerService from './services/scheduler.service';
 import roundSchedulerService from './services/round-scheduler.service';
 import oracleService from './services/oracle.service';
-import { initializeSocket, closeWebSocket } from './socket';
-import { prisma } from './lib/prisma';
+import { initializeSocket } from './socket';
+import {
+  createShutdown,
+  installShutdownHandlers,
+  ServerHandle,
+} from './utils/graceful-shutdown';
 
 const envFile = process.env.NODE_ENV === 'test' ? '.env.test' : '.env';
 dotenv.config({ path: path.resolve(process.cwd(), envFile), override: false });
@@ -114,11 +118,6 @@ export function createApp(): Express {
   return createAppFromFactory({ mode: 'full' }) as Express;
 }
 
-interface ServerHandle {
-  httpServer: HttpServer;
-  cleanup: () => Promise<void>;
-}
-
 export function isApiOnlyMode(): boolean {
   return process.env.API_ONLY?.toLowerCase() === 'true';
 }
@@ -145,19 +144,15 @@ export async function startServer(app: Express): Promise<ServerHandle> {
     }, 5000);
   }
 
-  const cleanup = async (): Promise<void> => {
-    if (priceInterval) clearInterval(priceInterval);
-    closeWebSocket();
-    if (!apiOnly) {
-      priceOracle.stopPolling();
-      roundSchedulerService.stop();
-      oracleService.stop();
-    }
-    schedulerService.stop();
-    httpServer.closeAllConnections();
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
-    await prisma.$disconnect();
-  };
+  const cleanup = createShutdown(httpServer, {
+    beforeCleanup: () => {
+      if (priceInterval) {
+        clearInterval(priceInterval);
+        priceInterval = null;
+      }
+    },
+    stopBackgroundServices: !apiOnly,
+  });
 
   httpServer.listen(port, () => logger.info(`Server is running on http://localhost:${port}`));
   return { httpServer, cleanup };
@@ -166,12 +161,16 @@ export async function startServer(app: Express): Promise<ServerHandle> {
 const app = createApp();
 
 if (require.main === module) {
-  startServer(app).catch((error) => {
-    logger.error('Failed to start server', {
-      error: error instanceof Error ? error.message : String(error),
+  startServer(app)
+    .then(({ cleanup }) => {
+      installShutdownHandlers(cleanup);
+    })
+    .catch((error) => {
+      logger.error('Failed to start server', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      process.exit(1);
     });
-    process.exit(1);
-  });
 }
 
 export default app;

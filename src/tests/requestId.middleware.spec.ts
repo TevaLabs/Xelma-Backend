@@ -3,6 +3,7 @@ import request from "supertest";
 import express, { Express } from "express";
 import { requestIdMiddleware } from "../middleware/requestId.middleware";
 import { errorHandler } from "../middleware/errorHandler.middleware";
+import { errorHandler as hackathonErrorHandler } from "../middleware/errorHandler";
 import logger from "../utils/logger";
 
 /**
@@ -109,9 +110,31 @@ describe("requestId middleware and logging propagation", () => {
 
       const res = await request(app).get("/test");
 
-      // The response body should include the error, but requestId should be in logs
       expect(res.status).toBe(500);
       expect(res.body.error).toBeDefined();
+      expect(res.body.requestId).toBeDefined();
+      expect(res.body.requestId).toBe(res.header["x-request-id"]);
+    });
+
+    it("should include requestId matching X-Request-Id header on hackathon error responses", async () => {
+      app.get("/hackathon-boom", (_req, _res, next) => {
+        next(new Error("Forced hackathon error"));
+      });
+      app.use(hackathonErrorHandler);
+
+      const generatedRes = await request(app).get("/hackathon-boom");
+      expect(generatedRes.status).toBe(500);
+      expect(generatedRes.body.error).toBe("Error");
+      expect(generatedRes.body.requestId).toBeDefined();
+      expect(generatedRes.body.requestId).toBe(generatedRes.header["x-request-id"]);
+
+      const customId = "hackathon-trace-1143";
+      const customRes = await request(app)
+        .get("/hackathon-boom")
+        .set("X-Request-Id", customId);
+      expect(customRes.status).toBe(500);
+      expect(customRes.body.requestId).toBe(customId);
+      expect(customRes.header["x-request-id"]).toBe(customId);
     });
 
     it("should pass requestId to logger in error handler", async () => {

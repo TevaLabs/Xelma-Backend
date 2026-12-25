@@ -197,11 +197,10 @@ and returns mock data immediately.
 | `false` (default) | Fallback chain: **Soroban → Database → Mock**. Tries on-chain first, falls back to DB, then mock data as last resort. |
 | `true` | Skips Soroban and database entirely. Returns mock rounds from `getMockRounds()` immediately. |
 
-**Affected endpoints:** `GET /api/rounds/active` (production), `GET /api/rounds` (hackathon)
+**Affected endpoints:** `GET /api/rounds` (both modes; also mirrored at `GET /api/v1/rounds` in `full` mode)
 
-**Implementation:** `src/services/round.service.ts` (`getRoundsForApi`); checked in both
-`src/routes/rounds.routes.ts` and `src/routes/rounds.ts`. Which of those two
-routers is mounted is decided by the app mode — see
+**Implementation:** `src/services/round.service.ts` (`getRoundsForApi`); served by
+`src/routes/rounds.routes.ts`, which both app modes mount — see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ### API_ONLY
@@ -425,7 +424,14 @@ The multi-stage `Dockerfile` packages both full production (with live Soroban co
 |---|---|---|
 | **Full Production (Live)** | `DATA_MODE=live`, `BET_STUB_MODE=false`, `API_MODE=full` | Verifies Soroban bindings, applies Prisma migrations, and boots full app `dist/index.js`. |
 | **Demo / Hackathon** | `DATA_MODE=mock`, `API_MODE=hackathon`, `RUN_MIGRATIONS=false` | Boots lightweight mock demo server `dist/server.js` without requiring external database or Soroban keys. |
+| **Hackathon (DB-backed)** | `API_MODE=hackathon`, `DATA_STORE=postgres`, `DATABASE_URL=...`, `RUN_MIGRATIONS=true` | Runs `npx prisma migrate deploy` (including `hackathon_*` tables) and boots `dist/server.js`. |
 | **API Only** | `API_ONLY=true`, `BET_STUB_MODE=true` | Boots standard API server without running background schedulers or oracle loops. |
+
+> **Database migrations note:** Drizzle ORM (`drizzle/`) was removed after the
+> Prisma cutover (commit `76eb95e`). All `hackathon_*` tables
+> (`hackathon_rounds`, `hackathon_users`, `hackathon_bets`) live in
+> `prisma/migrations/`, which the `Dockerfile` copies into the image and
+> `npm run db:migrate` / `docker/entrypoint.sh` apply via `prisma migrate deploy`.
 
 ---
 
