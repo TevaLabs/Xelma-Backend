@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import { Decimal } from "@prisma/client/runtime/library";
 
 // ── Prisma mock ───────────────────────────────────────────────────────────────
 jest.mock("../lib/prisma", () => {
@@ -151,6 +152,52 @@ describe("Leaderboard Service", () => {
     expect(result.leaderboard[1].userId).toBe("u2");
     expect(result.leaderboard[2].userId).toBe("u3");
     expect(result.totalUsers).toBe(3);
+  });
+
+  it("serializes every leaderboard earnings field at fixed 8-decimal scale and keeps rank order", async () => {
+    userStatsFindMany.mockResolvedValue([
+      {
+        ...sampleStats[0],
+        totalEarnings: new Decimal("100"),
+        upDownEarnings: new Decimal("60.5"),
+        legendsEarnings: new Decimal("39.5"),
+      },
+      {
+        ...sampleStats[1],
+        totalEarnings: new Decimal("90.00000000"),
+        upDownEarnings: new Decimal("30"),
+        legendsEarnings: new Decimal("60"),
+      },
+      {
+        ...sampleStats[2],
+        totalEarnings: new Decimal("89.9"),
+        upDownEarnings: new Decimal("9.9"),
+        legendsEarnings: new Decimal("80"),
+      },
+    ]);
+    userStatsFindUnique.mockResolvedValue(null);
+    userStatsCount.mockResolvedValue(3);
+
+    const result = await getLeaderboard(3, 0, undefined);
+
+    expect(result.leaderboard.map((e) => e.rank)).toEqual([1, 2, 3]);
+    expect(result.leaderboard.map((e) => e.userId)).toEqual(["u1", "u2", "u3"]);
+
+    expect(result.leaderboard[0].totalEarnings).toBe("100.00000000");
+    expect(result.leaderboard[0].modeStats.upDown.earnings).toBe("60.50000000");
+    expect(result.leaderboard[0].modeStats.legends.earnings).toBe("39.50000000");
+    expect(result.leaderboard[1].totalEarnings).toBe("90.00000000");
+    expect(result.leaderboard[1].modeStats.upDown.earnings).toBe("30.00000000");
+    expect(result.leaderboard[1].modeStats.legends.earnings).toBe("60.00000000");
+    expect(result.leaderboard[2].totalEarnings).toBe("89.90000000");
+    expect(result.leaderboard[2].modeStats.upDown.earnings).toBe("9.90000000");
+    expect(result.leaderboard[2].modeStats.legends.earnings).toBe("80.00000000");
+
+    for (const entry of result.leaderboard) {
+      expect(entry.totalEarnings).toMatch(/^-?\d+\.\d{8}$/);
+      expect(entry.modeStats.upDown.earnings).toMatch(/^-?\d+\.\d{8}$/);
+      expect(entry.modeStats.legends.earnings).toMatch(/^-?\d+\.\d{8}$/);
+    }
   });
 
   it("includes authenticated user position in leaderboard response (DB fallback)", async () => {

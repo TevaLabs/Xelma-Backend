@@ -28,7 +28,6 @@ import { createApp } from "../index";
 import sorobanService from "../services/soroban.service";
 import { generateToken } from "../utils/jwt.util";
 import { prisma } from "../lib/prisma";
-import { betStore } from "../data/bet-store";
 import { closeRedisClient } from "../lib/redis";
 
 jest.mock("../services/soroban.service", () => ({
@@ -109,7 +108,9 @@ describe("Bet idempotency under concurrent multi-replica load (#493)", () => {
     });
 
     const payload = { address: VALID_ADDRESS, amount: 10, side: "UP" };
-    const betsBefore = betStore.getBets({ address: VALID_ADDRESS }).length;
+    const countBets = () =>
+      prisma.bet.count({ where: { user: { walletAddress: VALID_ADDRESS } } });
+    const betsBefore = await countBets();
 
     const responses = await Promise.all(
       Array.from({ length: 12 }, () => placeUpDownBet(payload)),
@@ -124,7 +125,7 @@ describe("Bet idempotency under concurrent multi-replica load (#493)", () => {
     }
 
     // Exactly one bet was accepted, and the chain service ran exactly once.
-    expect(betStore.getBets({ address: VALID_ADDRESS }).length - betsBefore).toBe(1);
+    expect((await countBets()) - betsBefore).toBe(1);
     expect(sorobanService.placeBet).toHaveBeenCalledTimes(1);
 
     // The final response is persisted in the DB so legitimate retries replay.
@@ -148,7 +149,9 @@ describe("Bet idempotency under concurrent multi-replica load (#493)", () => {
       txHash: "0xreplay-493",
     });
     const payload = { address: VALID_ADDRESS, amount: 10, side: "UP" };
-    const betsBefore = betStore.getBets({ address: VALID_ADDRESS }).length;
+    const countBets = () =>
+      prisma.bet.count({ where: { user: { walletAddress: VALID_ADDRESS } } });
+    const betsBefore = await countBets();
 
     const first = await placeUpDownBet(payload);
     expect(first.status).toBe(200);
@@ -158,7 +161,7 @@ describe("Bet idempotency under concurrent multi-replica load (#493)", () => {
     expect(second.body).toEqual(first.body);
 
     // No duplicate bet, no second chain submission.
-    expect(betStore.getBets({ address: VALID_ADDRESS }).length - betsBefore).toBe(1);
+    expect((await countBets()) - betsBefore).toBe(1);
     expect(sorobanService.placeBet).toHaveBeenCalledTimes(1);
   });
 

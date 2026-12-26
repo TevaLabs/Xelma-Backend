@@ -217,7 +217,7 @@ describe("Batch Predictions Routes", () => {
         .send({ predictions: [] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toBe("At least one prediction is required");
       expect(response.body.message).toContain(
         "At least one prediction is required",
       );
@@ -245,7 +245,7 @@ describe("Batch Predictions Routes", () => {
         .send(batchRequest);
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toBe("Duplicate round IDs are not allowed in a batch");
       expect(response.body.message).toContain(
         "Duplicate round IDs are not allowed",
       );
@@ -266,7 +266,7 @@ describe("Batch Predictions Routes", () => {
         .send({ predictions });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toBe("Maximum 50 predictions per batch");
       expect(response.body.message).toContain(
         "Maximum 50 predictions per batch",
       );
@@ -430,7 +430,7 @@ describe("Batch Leaderboard Routes", () => {
         .send({ userIds: [] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toBe("At least one user ID is required");
       expect(response.body.message).toContain(
         "At least one user ID is required",
       );
@@ -447,7 +447,7 @@ describe("Batch Leaderboard Routes", () => {
         .send({ userIds });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe("ValidationError");
+      expect(response.body.error).toBe("Maximum 100 user IDs per query");
       expect(response.body.message).toContain("Maximum 100 user IDs per query");
     });
 

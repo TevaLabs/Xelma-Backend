@@ -1698,7 +1698,9 @@
                       ]
                     },
                     "startPrice": {
-                      "type": "number"
+                      "type": "string",
+                      "description": "Decimal(20",
+                      "8) string": null
                     },
                     "winningSide": {
                       "type": "string",
@@ -1730,10 +1732,14 @@
                             "nullable": true
                           },
                           "payout": {
-                            "type": "number"
+                            "type": "string",
+                            "description": "Decimal(20",
+                            "8) string": null
                           },
                           "amount": {
-                            "type": "number"
+                            "type": "string",
+                            "description": "Decimal(20",
+                            "8) string": null
                           },
                           "side": {
                             "type": "string",
@@ -2107,6 +2113,21 @@
           }
         ],
         "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "WIN",
+                "LOSS",
+                "ROUND_START",
+                "BONUS_AVAILABLE",
+                "ANNOUNCEMENT"
+              ]
+            },
+            "description": "Only return notifications of this type"
+          },
           {
             "in": "query",
             "name": "limit",
@@ -2822,7 +2843,7 @@
           "Chat"
         ],
         "summary": "Send a chat message",
-        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n",
+        "description": "Authenticated users only. Rate limit: **5 messages per minute per user**. On limit, responds with **429**.\n\nOperators can disable public writes with `ENABLE_CHAT_WRITE=false`.\nEvery write then returns **503** with code `CHAT_WRITE_DISABLED` while\nhistory reads on `GET /api/chat/history` keep working.\n",
         "security": [
           {
             "bearerAuth": []
@@ -2856,6 +2877,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Chat writes are disabled (ENABLE_CHAT_WRITE=false)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }

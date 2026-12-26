@@ -37,7 +37,7 @@ const REQUIRED_OPERATIONS: RequiredOperation[] = [
   { path: "/api/rounds/{id}/simulate", method: "post", statuses: ["200", "400", "401", "403", "404"] },
 
   // Chat (src/routes/chat.routes.ts)
-  { path: "/api/chat/send", method: "post", statuses: ["201", "429"] },
+  { path: "/api/chat/send", method: "post", statuses: ["201", "429", "503"] },
 
   // Leaderboard batch lookups (src/routes/leaderboard.routes.ts)
   { path: "/api/leaderboard/batch", method: "post", statuses: ["200"] },

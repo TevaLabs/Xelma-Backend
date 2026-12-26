@@ -19,6 +19,7 @@ const mockRoundFindUnique = jest.fn();
 const mockRoundUpdate = jest.fn();
 const mockPredictionFindUnique = jest.fn();
 const mockPredictionCreate = jest.fn();
+const mockPredictionUpdate = jest.fn();
 const mockUserFindUnique = jest.fn();
 const mockUserUpdate = jest.fn();
 const mockOutboxCreate = jest.fn((args: any) => {
@@ -28,7 +29,11 @@ const mockOutboxCreate = jest.fn((args: any) => {
 
 const txProxy = {
   round: { findUnique: mockRoundFindUnique, update: mockRoundUpdate },
-  prediction: { findUnique: mockPredictionFindUnique, create: mockPredictionCreate },
+  prediction: {
+    findUnique: mockPredictionFindUnique,
+    create: mockPredictionCreate,
+    update: mockPredictionUpdate,
+  },
   user: { findUnique: mockUserFindUnique, update: mockUserUpdate },
   outboxEvent: { create: mockOutboxCreate },
 };
@@ -36,7 +41,11 @@ const txProxy = {
 jest.mock('../lib/prisma', () => ({
   prisma: {
     round: { findUnique: jest.fn() },
-    prediction: { findUnique: jest.fn(), findMany: jest.fn() },
+    prediction: {
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'pred-1' }),
+    },
     user: { findUnique: jest.fn() },
     $transaction: jest.fn((fn: (tx: any) => Promise<any>) => fn(txProxy)),
   },
@@ -44,12 +53,14 @@ jest.mock('../lib/prisma', () => ({
 
 jest.mock('../services/soroban.service', () => ({
   __esModule: true,
-  default: { placeBet: jest.fn().mockResolvedValue(undefined) },
+  default: {
+    placeBet: jest.fn().mockResolvedValue({ state: 'on-chain-success', txHash: 'tx-test-1' }),
+  },
 }));
 
 jest.mock('../lib/redis', () => ({
-  invalidateNamespace: jest.fn(),
-  invalidateLeaderboardSortedSet: jest.fn(),
+  invalidateNamespace: jest.fn().mockResolvedValue(undefined),
+  invalidateLeaderboardSortedSet: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('../utils/logger', () => ({
@@ -88,7 +99,6 @@ describe('PredictionService — outbox pattern (Issue #18)', () => {
         mode: 'UP_DOWN',
         status: 'ACTIVE',
       });
-      mockPredictionFindUnique.mockResolvedValue(null);
       mockUserFindUnique.mockResolvedValue({ id: userId, walletAddress: 'GXXX', virtualBalance: 1000 });
       mockUserUpdate.mockResolvedValue({ id: userId, walletAddress: 'GXXX', virtualBalance: 900 });
 
@@ -101,7 +111,11 @@ describe('PredictionService — outbox pattern (Issue #18)', () => {
         priceRange: null,
         createdAt: new Date(),
       };
+      mockPredictionFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...created, chainStatus: 'PENDING' });
       mockPredictionCreate.mockResolvedValue(created);
+      mockPredictionUpdate.mockResolvedValue({ ...created, chainStatus: 'CONFIRMED' });
       mockRoundUpdate.mockResolvedValue({
         id: roundId,
         mode: 'UP_DOWN',
@@ -142,7 +156,7 @@ describe('PredictionService — outbox pattern (Issue #18)', () => {
       mockPredictionCreate.mockResolvedValue({
         id: 'pred-1', roundId, userId, amount: 100, side: 'UP', priceRange: null, createdAt: new Date(),
       });
-      mockRoundUpdate.mockResolvedValue({});
+      mockRoundUpdate.mockResolvedValue({ mode: 'UP_DOWN', status: 'ACTIVE' });
 
       // Soroban fails → transaction rolls back → outboxCreate never called
       const sorobanService = require('../services/soroban.service').default;

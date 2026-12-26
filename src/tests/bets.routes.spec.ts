@@ -89,7 +89,7 @@ describe("Bets Routes", () => {
           message: "Bet recorded (stub)",
           state: "stub",
           betId: expect.any(String),
-          status: "STUB",
+          status: "ACCEPTED",
         },
       });
     });
@@ -112,7 +112,7 @@ describe("Bets Routes", () => {
           state: "on-chain-success",
           txHash: "0x123",
           betId: expect.any(String),
-          status: "CONFIRMED",
+          status: "SUBMITTED",
         },
       });
     });
@@ -206,7 +206,10 @@ describe("Bets Routes", () => {
 
     it("idempotency: expired key allows a new bet", async () => {
       process.env.BET_STUB_MODE = "false";
-      (sorobanService.placeBet as jest.Mock).mockResolvedValue({ state: "on-chain-success", txHash: "0xexpired" });
+      let expiredCall = 0;
+      (sorobanService.placeBet as jest.Mock).mockImplementation(() =>
+        Promise.resolve({ state: "on-chain-success", txHash: `0xexpired-${++expiredCall}` }),
+      );
 
       const key = "key-updown-expired";
       const payload = { address: VALID_ADDRESS, amount: 10, side: "UP" };
@@ -318,10 +321,10 @@ describe("Bets Routes", () => {
       expect(res.body).toEqual({
         success: true,
         data: {
-          message: "Bet recorded (stub)",
+          message: "Precision bet recorded (stub)",
           state: "stub",
           betId: expect.any(String),
-          status: "STUB",
+          status: "ACCEPTED",
         },
       });
     });
@@ -340,11 +343,11 @@ describe("Bets Routes", () => {
       expect(res.body).toEqual({
         success: true,
         data: {
-          message: "Bet placed on-chain",
+          message: "Precision bet placed on-chain",
           state: "on-chain-success",
           txHash: "0x456",
           betId: expect.any(String),
-          status: "CONFIRMED",
+          status: "SUBMITTED",
         },
       });
     });

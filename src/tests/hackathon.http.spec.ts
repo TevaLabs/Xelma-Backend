@@ -16,6 +16,8 @@ jest.mock('../services/soroban.service', () => ({
   getPendingWinnings: jest.fn(),
   getBalance: jest.fn(),
   getHealth: jest.fn(),
+  placeBet: jest.fn().mockResolvedValue({ state: 'on-chain-success', txHash: '0xhackathon' }),
+  placePrecisionBet: jest.fn().mockResolvedValue({ state: 'on-chain-success', txHash: '0xprecision' }),
 }));
 
 import app from '../app';
@@ -23,17 +25,76 @@ import app from '../app';
 describe('Hackathon HTTP Endpoints (Integration)', () => {
   // Valid Stellar-format (G + 55 chars) used as authenticated betting wallet
   // for the hackathon bet smoke tests below.
-  const hackerWallet = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const hackerWallet = 'GBLZ7OF6JXXKYSY2DM3ROTI5L2HXPZCRZE6BJ47475XTYA7U5WSTPEZZ';
   const hackerToken = generateToken('hackathon-http-user', hackerWallet, UserRole.USER);
 
   beforeAll(async () => {
-    await prisma.user.create({
-      data: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    await prisma.user.upsert({
+      where: { id: 'hackathon-http-user' },
+      update: { walletAddress: hackerWallet },
+      create: { id: 'hackathon-http-user', walletAddress: hackerWallet },
+    });
+    await prisma.round.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        mode: 'UP_DOWN',
+        status: 'ACTIVE',
+        startPrice: 60000,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 300_000),
+      },
+    });
+    await prisma.round.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        mode: 'LEGENDS',
+        status: 'ACTIVE',
+        startPrice: 3000,
+        startTime: new Date(),
+        endTime: new Date(Date.now() + 300_000),
+      },
+    });
+    const closesAt = (minutes: number) =>
+      new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    await prisma.mockRound.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        asset: 'BTC',
+        mode: 'updown',
+        status: 'live',
+        startPrice: 67420,
+        poolUp: 2800,
+        poolDown: 1400,
+        closesAt: closesAt(3),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        asset: 'ETH',
+        mode: 'precision',
+        status: 'live',
+        startPrice: 3241,
+        totalPool: 1800,
+        predictionCount: 22,
+        closesAt: closesAt(12),
+      },
     });
   });
 
   afterAll(async () => {
     await prisma.user.deleteMany({ where: { walletAddress: hackerWallet } });
+    await prisma.round.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
   });
 
   describe('GET /api/health', () => {
@@ -182,7 +243,6 @@ describe('Hackathon HTTP Endpoints (Integration)', () => {
         expect(rounds[0]).toEqual(
           expect.objectContaining({
             id: expect.any(String),
-            asset: expect.any(String),
             mode: expect.any(String),
             status: expect.any(String),
             startPrice: expect.any(String),

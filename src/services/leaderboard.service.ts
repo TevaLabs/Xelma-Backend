@@ -14,7 +14,13 @@ import {
   LeaderboardCursorResponse,
   LeaderboardResponse,
 } from "../types/leaderboard.types";
-import { toDecimal, toNumber, serializeMoney } from "../utils/decimal.util";
+import {
+  MONEY_SCALE,
+  ZERO_MONEY,
+  toDecimal,
+  toDecimalString,
+  toNumber,
+} from "../utils/decimal.util";
 import { isPredictionCorrect } from "../utils/prediction-outcome.util";
 import {
   buildCursorMeta,
@@ -63,6 +69,17 @@ function calculateAccuracy(correct: number, total: number): number {
 }
 
 /**
+ * Leaderboard earnings use the shared fixed-scale decimal string helper so
+ * every response has the same 8-dp format as other money endpoints (#1165).
+ */
+function serializeLeaderboardMoney(value: any): string {
+  if (value === null || value === undefined || value === "") {
+    return ZERO_MONEY;
+  }
+  return toDecimalString(value, MONEY_SCALE) ?? ZERO_MONEY;
+}
+
+/**
  * Build a `LeaderboardEntry` from a raw `UserStats` row (with `user` included).
  * `rank` must be supplied by the caller because it depends on the query context.
  */
@@ -81,18 +98,20 @@ function buildEntry(
   },
   rank: number,
 ): LeaderboardEntry {
+  // Every monetary field goes through the shared fixed-scale money helper so
+  // leaderboard strings use the same 8-dp decimal format as other endpoints.
   return {
     rank,
     userId: stat.user.id,
     walletAddress: maskWalletAddress(stat.user.walletAddress),
-    totalEarnings: serializeMoney(stat.totalEarnings),
+    totalEarnings: serializeLeaderboardMoney(stat.totalEarnings),
     totalPredictions: stat.totalPredictions,
     accuracy: calculateAccuracy(stat.correctPredictions, stat.totalPredictions),
     modeStats: {
       upDown: {
         wins: stat.upDownWins,
         losses: stat.upDownLosses,
-        earnings: serializeMoney(stat.upDownEarnings),
+        earnings: serializeLeaderboardMoney(stat.upDownEarnings),
         accuracy: calculateAccuracy(
           stat.upDownWins,
           stat.upDownWins + stat.upDownLosses,
@@ -101,7 +120,7 @@ function buildEntry(
       legends: {
         wins: stat.legendsWins,
         losses: stat.legendsLosses,
-        earnings: serializeMoney(stat.legendsEarnings),
+        earnings: serializeLeaderboardMoney(stat.legendsEarnings),
         accuracy: calculateAccuracy(
           stat.legendsWins,
           stat.legendsWins + stat.legendsLosses,

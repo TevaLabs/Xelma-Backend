@@ -76,19 +76,42 @@ async function loadUserFromBearerToken(
  * cryptographically valid but its subject no longer exists, so clients should
  * discard the token and run the wallet sign-in flow again instead of retrying.
  */
-function sendBearerFailure(res: Response, reason: BearerAuthFailure): void {
+function authErrorEnvelope(
+  req: Request,
+  error: string,
+  message: string,
+  code: ErrorCode | string,
+) {
+  return {
+    error,
+    message,
+    code,
+    path: req.originalUrl,
+    requestId: (req as Request & { requestId?: string }).requestId,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function sendBearerFailure(req: Request, res: Response, reason: BearerAuthFailure): void {
   if (reason === "user_not_found") {
-    res.status(401).json({
-      error: "User not found",
-      message: "User associated with this token no longer exists",
-      code: ErrorCode.AUTH_USER_NOT_FOUND,
-    });
+    res.status(401).json(
+      authErrorEnvelope(
+        req,
+        "User not found",
+        "User associated with this token no longer exists",
+        ErrorCode.AUTH_USER_NOT_FOUND,
+      ),
+    );
     return;
   }
 
-  res.status(401).json({
-    error: reason === "missing_token" ? "No token provided" : "Invalid or expired token",
-  });
+  const error =
+    reason === "missing_token"
+      ? "No token provided"
+      : "Invalid or expired token";
+  res.status(401).json(
+    authErrorEnvelope(req, error, error, ErrorCode.AUTHENTICATION_ERROR),
+  );
 }
 
 function attachUser(req: Request, user: ResolvedUser): void {
@@ -119,7 +142,14 @@ export async function verifyStellarAuth(
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    res.status(401).json({ error: "No token provided" });
+    res.status(401).json(
+      authErrorEnvelope(
+        req,
+        "No token provided",
+        "No token provided",
+        ErrorCode.AUTHENTICATION_ERROR,
+      ),
+    );
     return;
   }
 
@@ -127,7 +157,14 @@ export async function verifyStellarAuth(
   const decoded = verifyToken(token);
 
   if (!decoded || !decoded.walletAddress) {
-    res.status(401).json({ error: "Invalid or expired token" });
+    res.status(401).json(
+      authErrorEnvelope(
+        req,
+        "Invalid or expired token",
+        "Invalid or expired token",
+        ErrorCode.AUTHENTICATION_ERROR,
+      ),
+    );
     return;
   }
 
@@ -152,12 +189,19 @@ export function requireRole(
       const auth = await loadUserFromBearerToken(req.headers.authorization);
 
       if (!auth.ok) {
-        sendBearerFailure(res, auth.reason);
+        sendBearerFailure(req, res, auth.reason);
         return;
       }
 
       if (!userHasAnyRole(auth.user, allowedRoles)) {
-        res.status(403).json({ error: forbiddenMessage });
+        res.status(403).json(
+          authErrorEnvelope(
+            req,
+            forbiddenMessage,
+            forbiddenMessage,
+            ErrorCode.AUTHORIZATION_ERROR,
+          ),
+        );
         return;
       }
 
@@ -165,7 +209,14 @@ export function requireRole(
       next();
     } catch (error) {
       logger.error("Role authentication error:", { error, requestId });
-      res.status(401).json({ error: "Authentication failed" });
+      res.status(401).json(
+        authErrorEnvelope(
+          req,
+          "Authentication failed",
+          "Authentication failed",
+          ErrorCode.AUTHENTICATION_ERROR,
+        ),
+      );
     }
   };
 }
@@ -283,14 +334,26 @@ export function bindAuthenticatedWallet(
 ): void {
   const walletAddress = req.user?.walletAddress;
   if (!walletAddress) {
-    res.status(401).json({ error: "No token provided" });
+    res.status(401).json(
+      authErrorEnvelope(
+        req,
+        "No token provided",
+        "No token provided",
+        ErrorCode.AUTHENTICATION_ERROR,
+      ),
+    );
     return;
   }
 
   if (req.body?.address && req.body.address !== walletAddress) {
-    res.status(403).json({
-      error: "Wallet address does not match authenticated user",
-    });
+    res.status(403).json(
+      authErrorEnvelope(
+        req,
+        "Wallet address does not match authenticated user",
+        "Wallet address does not match authenticated user",
+        ErrorCode.AUTHORIZATION_ERROR,
+      ),
+    );
     return;
   }
 

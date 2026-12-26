@@ -11,7 +11,7 @@ jest.mock('../services/soroban.service', () => {
     return {
         __esModule: true,
         default: {
-            placeBet: jest.fn(() => Promise.resolve()),
+            placeBet: jest.fn(() => Promise.resolve({ state: 'on-chain-success', txHash: '0xtest' })),
             ensureInitialized: jest.fn(),
         }
     };
@@ -62,6 +62,9 @@ describeDb('Prediction Service - Transactional & Concurrency Tests', () => {
             data: { virtualBalance: 1000 }
         });
 
+        // Clean up predictions from previous tests
+        await prisma.prediction.deleteMany({ where: { userId: user.id } });
+
         jest.clearAllMocks();
     });
 
@@ -86,11 +89,12 @@ describeDb('Prediction Service - Transactional & Concurrency Tests', () => {
                 predictionService.submitPrediction(user.id, testRound.id, 100, 'UP')
             ).rejects.toThrow('Soroban Network Error');
 
-            // Verify no prediction created
-            const predictionCount = await prisma.prediction.count({
+            // Prediction record is retained but compensated (balance/pool restored)
+            const predictions = await prisma.prediction.findMany({
                 where: { userId: user.id, roundId: testRound.id }
             });
-            expect(predictionCount).toBe(0);
+            expect(predictions.length).toBe(1);
+            expect(predictions[0].compensatedAt).not.toBeNull();
 
             // Verify balance NOT deducted
             const updatedUser = await prisma.user.findUnique({ where: { id: user.id } });

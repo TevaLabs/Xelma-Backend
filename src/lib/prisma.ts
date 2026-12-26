@@ -127,6 +127,22 @@ export const prisma = (() => {
         findUnique: async () => null,
         findFirst: async () => null,
       },
+      authChallenge: {
+        deleteMany: async () => ({ count: 0 }),
+        count: async () => 0,
+      },
+      message: {
+        deleteMany: async () => ({ count: 0 }),
+        count: async () => 0,
+      },
+      auditLog: {
+        deleteMany: async () => ({ count: 0 }),
+        count: async () => 0,
+      },
+      multiplayerSession: {
+        deleteMany: async () => ({ count: 0 }),
+        count: async () => 0,
+      },
       // Add a generic $queryRaw mock for connectivity checks.
       $queryRaw: async () => null,
     } as any;

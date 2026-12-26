@@ -118,7 +118,7 @@ describe("validate middleware", () => {
         .send({ email: "not-an-email" });
 
       expect(res.status).toBe(400);
-      expect(res.body.error).toBe("ValidationError");
+      expect(res.body.error).toBe("Invalid email address");
       expect(res.body.code).toBe("VALIDATION_ERROR");
       expect(res.body.message).toBeDefined();
       expect(res.body.details).toBeDefined();

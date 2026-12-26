@@ -346,7 +346,7 @@ export class PredictionService {
          if (updatedRound.mode === 'UP_DOWN') {
             try {
                const chainResult = await sorobanService.placeBet(user.walletAddress, amount, side!);
-               await this.finalizeChainSuccess(prediction.id, roundId, prediction, updatedRound, chainResult.txHash);
+               await this.finalizeChainSuccess(prediction.id, roundId, prediction, updatedRound, chainResult?.txHash);
             } catch (chainError) {
                await this.handleChainFailure(prediction.id, chainError);
                throw chainError; // Propagate to caller

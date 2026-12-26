@@ -23,7 +23,6 @@ import { createApp } from "../index";
 import sorobanService from "../services/soroban.service";
 import { generateToken } from "../utils/jwt.util";
 import { prisma } from "../lib/prisma";
-import { betStore } from "../data/bet-store";
 
 // Point Redis at an unreachable address BEFORE the app is imported so every
 // distributed-lock attempt fails. `REDIS_CONNECT_TIMEOUT_MS` keeps the
@@ -83,7 +82,9 @@ describe("Bet idempotency fail-closed on Redis outage (#493)", () => {
   });
 
   it("rejects the bet with 503 when Redis is unreachable and records nothing", async () => {
-    const betsBefore = betStore.getBets({ address: VALID_ADDRESS }).length;
+    const countBets = () =>
+      prisma.bet.count({ where: { user: { walletAddress: VALID_ADDRESS } } });
+    const betsBefore = await countBets();
 
     const res = await request(app)
       .post(ENDPOINT)
@@ -98,7 +99,7 @@ describe("Bet idempotency fail-closed on Redis outage (#493)", () => {
     expect(res.body.message).toMatch(/lock/i);
 
     // Proof nothing happened: no bet, no chain call, no idempotency row.
-    expect(betStore.getBets({ address: VALID_ADDRESS }).length - betsBefore).toBe(0);
+    expect((await countBets()) - betsBefore).toBe(0);
     expect(sorobanService.placeBet).not.toHaveBeenCalled();
 
     const stored = await prisma.idempotencyKey.findUnique({
@@ -114,7 +115,9 @@ describe("Bet idempotency fail-closed on Redis outage (#493)", () => {
   });
 
   it("keeps failing closed on repeated attempts while Redis is down", async () => {
-    const betsBefore = betStore.getBets({ address: VALID_ADDRESS }).length;
+    const countBets = () =>
+      prisma.bet.count({ where: { user: { walletAddress: VALID_ADDRESS } } });
+    const betsBefore = await countBets();
 
     const responses = await Promise.all(
       Array.from({ length: 3 }, () =>
@@ -129,7 +132,7 @@ describe("Bet idempotency fail-closed on Redis outage (#493)", () => {
     for (const res of responses) {
       expect(res.status).toBe(503);
     }
-    expect(betStore.getBets({ address: VALID_ADDRESS }).length - betsBefore).toBe(0);
+    expect((await countBets()) - betsBefore).toBe(0);
     expect(sorobanService.placeBet).not.toHaveBeenCalled();
   });
 });

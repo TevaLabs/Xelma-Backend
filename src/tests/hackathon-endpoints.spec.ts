@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll, afterEach, jest } from '@jest/globals';
 import request from 'supertest';
 import { UserRole } from '@prisma/client';
 import { generateToken } from '../utils/jwt.util';
@@ -25,17 +25,84 @@ describe('Hackathon Endpoints & Middleware', () => {
 
   const validAddress = 'GBZXF5Z5S5JQLYQR3P6F4N6M4E2O3K2N4M4H4K4K4K4K4K4K4K4K4K4K'; // Valid Stellar format
   const token = generateToken('hackathon-integration-user', validAddress, UserRole.USER);
+  const originalBetStubMode = process.env.BET_STUB_MODE;
 
   beforeAll(async () => {
+    process.env.BET_STUB_MODE = 'true';
     // Ensure the authenticated user exists and database is seeded for tests
-    await prisma.user.create({ data: { id: 'hackathon-integration-user', walletAddress: validAddress } });
+    await prisma.user.upsert({
+      where: { id: 'hackathon-integration-user' },
+      update: { walletAddress: validAddress },
+      create: { id: 'hackathon-integration-user', walletAddress: validAddress },
+    });
+    const closesAt = (minutes: number) =>
+      new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    await prisma.mockRound.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        asset: 'BTC',
+        mode: 'updown',
+        status: 'live',
+        startPrice: 67420,
+        poolUp: 2800,
+        poolDown: 1400,
+        closesAt: closesAt(3),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        asset: 'ETH',
+        mode: 'precision',
+        status: 'live',
+        startPrice: 3241,
+        totalPool: 1800,
+        predictionCount: 22,
+        closesAt: closesAt(12),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'xlm-updown-new' },
+      update: {},
+      create: {
+        id: 'xlm-updown-new',
+        asset: 'XLM',
+        mode: 'updown',
+        status: 'new',
+        startPrice: 0.2891,
+        poolUp: 200,
+        poolDown: 0,
+        closesAt: closesAt(20),
+      },
+    });
     await hackathonService.getUserStats(validAddress);
   });
 
+  afterEach(async () => {
+    await prisma.round.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
+  });
+
   afterAll(async () => {
+    if (originalBetStubMode === undefined) {
+      delete process.env.BET_STUB_MODE;
+    } else {
+      process.env.BET_STUB_MODE = originalBetStubMode;
+    }
     await prisma.user.deleteMany({ where: { walletAddress: validAddress } });
+    await prisma.round.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live'] } },
+    });
     await prisma.mockBet.deleteMany({ where: { address: validAddress } });
     await prisma.mockLeaderboard.deleteMany({ where: { address: validAddress } });
+    await prisma.mockRound.deleteMany({
+      where: { id: { in: ['btc-updown-live', 'eth-precision-live', 'xlm-updown-new'] } },
+    });
   });
 
   describe('GET /api/rounds', () => {
@@ -110,6 +177,19 @@ describe('Hackathon Endpoints & Middleware', () => {
 
   describe('POST /api/rounds/hackathon/up-down/:id/bet', () => {
     it('persists the bet, updates user balance, and updates the round pool', async () => {
+      await prisma.round.upsert({
+        where: { id: 'btc-updown-live' },
+        update: {},
+        create: {
+          id: 'btc-updown-live',
+          mode: 'UP_DOWN',
+          status: 'ACTIVE',
+          startPrice: 60000,
+          startTime: new Date(),
+          endTime: new Date(Date.now() + 300_000),
+        },
+      });
+
       // Get round initial pools
       const roundBefore = await prisma.mockRound.findUnique({ where: { id: 'btc-updown-live' } });
       const initialPoolUp = roundBefore!.poolUp;
@@ -127,17 +207,35 @@ describe('Hackathon Endpoints & Middleware', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
         success: true,
-        data: { message: 'Bet recorded (stub)' },
+        data: {
+          message: 'Bet recorded (stub)',
+          state: 'stub',
+          betId: expect.any(String),
+          status: 'ACCEPTED',
+        },
       });
 
       // Verify DB update
       const roundAfter = await prisma.mockRound.findUnique({ where: { id: 'btc-updown-live' } });
-      expect(roundAfter!.poolUp).toBe(initialPoolUp + 200);
+      expect(Number(roundAfter!.poolUp)).toBe(Number(initialPoolUp) + 200);
     });
   });
 
   describe('POST /api/rounds/hackathon/precision/:id/bet', () => {
     it('persists the bet and updates round totalPool and predictionCount', async () => {
+      await prisma.round.upsert({
+        where: { id: 'eth-precision-live' },
+        update: {},
+        create: {
+          id: 'eth-precision-live',
+          mode: 'LEGENDS',
+          status: 'ACTIVE',
+          startPrice: 3000,
+          startTime: new Date(),
+          endTime: new Date(Date.now() + 300_000),
+        },
+      });
+
       // Get round initial pools
       const roundBefore = await prisma.mockRound.findUnique({ where: { id: 'eth-precision-live' } });
       const initialPool = roundBefore!.totalPool;
@@ -156,12 +254,17 @@ describe('Hackathon Endpoints & Middleware', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
         success: true,
-        data: { message: 'Precision bet recorded (stub)' },
+        data: {
+          message: 'Precision bet recorded (stub)',
+          state: 'stub',
+          betId: expect.any(String),
+          status: 'ACCEPTED',
+        },
       });
 
       // Verify DB update
       const roundAfter = await prisma.mockRound.findUnique({ where: { id: 'eth-precision-live' } });
-      expect(roundAfter!.totalPool).toBe(initialPool + 150);
+      expect(Number(roundAfter!.totalPool)).toBe(Number(initialPool) + 150);
       expect(roundAfter!.predictionCount).toBe(initialCount + 1);
     });
   });
@@ -170,10 +273,16 @@ describe('Hackathon Endpoints & Middleware', () => {
     it('returns 404 JSON for invalid paths', async () => {
       const res = await request(app).get('/api/invalid-url-path');
       expect(res.status).toBe(404);
-      expect(res.body).toEqual({
-        error: 'Not Found',
-        path: '/api/invalid-url-path',
-      });
+      expect(res.body).toEqual(
+        expect.objectContaining({
+          error: 'NotFoundError',
+          message: 'Route GET /api/invalid-url-path not found',
+          code: 'NOT_FOUND',
+          path: '/api/invalid-url-path',
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        }),
+      );
     });
   });
 });

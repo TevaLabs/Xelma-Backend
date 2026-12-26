@@ -19,6 +19,36 @@ describe('Hackathon Atomic Bets', () => {
   beforeAll(async () => {
     await prisma.mockBet.deleteMany({ where: { address: TEST_ADDRESS } });
     await prisma.mockLeaderboard.deleteMany({ where: { address: TEST_ADDRESS } });
+    const closesAt = (minutes: number) =>
+      new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    await prisma.mockRound.upsert({
+      where: { id: 'btc-updown-live' },
+      update: {},
+      create: {
+        id: 'btc-updown-live',
+        asset: 'BTC',
+        mode: 'updown',
+        status: 'live',
+        startPrice: 67420,
+        poolUp: 2800,
+        poolDown: 1400,
+        closesAt: closesAt(3),
+      },
+    });
+    await prisma.mockRound.upsert({
+      where: { id: 'eth-precision-live' },
+      update: {},
+      create: {
+        id: 'eth-precision-live',
+        asset: 'ETH',
+        mode: 'precision',
+        status: 'live',
+        startPrice: 3241,
+        totalPool: 1800,
+        predictionCount: 22,
+        closesAt: closesAt(12),
+      },
+    });
   });
 
   beforeEach(async () => {
@@ -57,10 +87,10 @@ describe('Hackathon Atomic Bets', () => {
 
       const freshBet = bets.find(b => b.roundId === 'btc-updown-live');
       expect(freshBet).toBeDefined();
-      expect(freshBet!.amount).toBe(200);
+      expect(Number(freshBet!.amount)).toBe(200);
       expect(freshBet!.side).toBe('UP');
       expect(userAfter!.balance).toBe(userBefore!.balance - 200);
-      expect(roundAfter!.poolUp).toBe(roundBefore!.poolUp! + 200);
+      expect(Number(roundAfter!.poolUp)).toBe(Number(roundBefore!.poolUp!) + 200);
     });
 
     it('atomically inserts bet and updates totalPool for Precision mode', async () => {
@@ -75,10 +105,10 @@ describe('Hackathon Atomic Bets', () => {
 
       const freshBet = bets.find(b => b.roundId === 'eth-precision-live');
       expect(freshBet).toBeDefined();
-      expect(freshBet!.amount).toBe(150);
-      expect(freshBet!.predictedPrice).toBe(3250);
+      expect(Number(freshBet!.amount)).toBe(150);
+      expect(Number(freshBet!.predictedPrice)).toBe(3250);
       expect(userAfter!.balance).toBe(userBefore!.balance - 150);
-      expect(roundAfter!.totalPool).toBe(roundBefore!.totalPool! + 150);
+      expect(Number(roundAfter!.totalPool)).toBe(Number(roundBefore!.totalPool!) + 150);
       expect(roundAfter!.predictionCount).toBe(roundBefore!.predictionCount! + 1);
     });
   });
@@ -148,10 +178,10 @@ describe('Hackathon Atomic Bets', () => {
       const roundBets = bets.filter(b => b.roundId === roundId);
       expect(roundBets.length).toBe(3);
 
-      const totalBetAmount = roundBets.reduce((sum, b) => sum + b.amount, 0);
+      const totalBetAmount = roundBets.reduce((sum, b) => sum + Number(b.amount), 0);
       expect(userAfter!.balance).toBe(userBefore!.balance - totalBetAmount);
-      expect(roundAfter!.poolUp).toBe(roundBefore!.poolUp! + 100 + 50);
-      expect(roundAfter!.poolDown).toBe(roundBefore!.poolDown! + 200);
+      expect(Number(roundAfter!.poolUp)).toBe(Number(roundBefore!.poolUp!) + 100 + 50);
+      expect(Number(roundAfter!.poolDown)).toBe(Number(roundBefore!.poolDown!) + 200);
     });
   });
 });

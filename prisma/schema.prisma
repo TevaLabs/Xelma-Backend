@@ -392,6 +392,9 @@ model Notification {
   isRead    Boolean          @default(false)
   createdAt DateTime         @default(now())
 
+  // Inbox queries rely on both composite indexes (Issue #1167):
+  //   (userId, createdAt)        serves ORDER BY createdAt DESC WHERE userId = ?
+  //   (userId, isRead, createdAt) serves ORDER BY createdAt DESC WHERE userId = ? AND isRead = false
   @@index([userId, createdAt])
   @@index([userId, isRead, createdAt])
 }

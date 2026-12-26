@@ -3,7 +3,9 @@ import { Decimal } from '@prisma/client/runtime/library';
 
 // Declared with `var` and assigned inside the hoisted prisma mock factory so
 // Jest's mock hoisting cannot place the factory before initialisation (TDZ).
+// eslint-disable-next-line no-var
 var mockMockLeaderboard: Map<string, any>;
+// eslint-disable-next-line no-var
 var mockMockRounds: Map<string, any>;
 
 const mockPools: Map<string, { poolUp: Decimal; poolDown: Decimal }> = new Map();
